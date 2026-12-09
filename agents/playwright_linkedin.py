@@ -213,15 +213,23 @@ def run_playwright_linkedin(config: Dict[str, Any], applied_urls: Set[str]) -> i
             time.sleep(3)
 
             if "login" in page.url.lower() or "authwall" in page.url.lower():
+                context.clear_cookies()
+                page.goto("https://www.linkedin.com/login", wait_until="domcontentloaded", timeout=30000)
                 if creds.get("email") and creds.get("password"):
-                    page.goto("https://www.linkedin.com/login", wait_until="domcontentloaded", timeout=30000)
                     page.fill("#username", creds["email"])
                     page.fill("#password", creds["password"])
                     page.click("button[type='submit']")
                     time.sleep(5)
                 else:
-                    print(f"  [Playwright-LinkedIn] ❌ Session not authenticated (URL: {page.url}). Re-export cookies.", flush=True)
-                    return 0
+                    print("  [Playwright-LinkedIn] 🔐 Stale/rejected cookies cleared. Please sign in once in the open Firefox window (waiting up to 90s)...", flush=True)
+                    deadline = time.time() + 90
+                    while time.time() < deadline:
+                        if any(x in page.url.lower() for x in ("/feed", "/jobs", "/mynetwork")):
+                            break
+                        time.sleep(2)
+                    if not any(x in page.url.lower() for x in ("/feed", "/jobs", "/mynetwork")):
+                        print(f"  [Playwright-LinkedIn] ❌ Login not completed within 90s (URL: {page.url}).", flush=True)
+                        return 0
 
             print("  [Playwright-LinkedIn] ✅ Logged into LinkedIn via Playwright Firefox!", flush=True)
 
