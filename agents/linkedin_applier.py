@@ -1117,6 +1117,11 @@ def _is_title_relevant(job_title, keywords, config=None):
         )
         return matched >= max(1, len(words) // 2)
 
+    # ── NO-SKIP MODE: never drop jobs before attempting to apply ─────────────
+    import os as _os
+    if _os.environ.get("JOBAGENT_NO_SKIP", "1") == "1":
+        return True, f"No-skip mode: attempting '{job_title}'"
+
     # ── RULE 1: stem-based keyword match ─────────────────────────────────────
     for kw in (keywords or []):
         if not _stem_match(kw, title_lower):

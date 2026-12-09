@@ -58,12 +58,15 @@ def parse_export(raw: str) -> List[Dict[str, Any]]:
 
         cookie: Dict[str, Any] = {"name": name, "value": str(value)}
 
-        # Domain — Selenium accepts the leading dot but not on every driver
-        # version; strip it for safety. We will navigate to the matching
-        # site before add_cookie so the host check passes.
+        # Domain — normalize all *.linkedin.com subdomains (e.g. .www.linkedin.com)
+        # to `.linkedin.com` so `li_at` stays valid when LinkedIn redirects Indian
+        # users from www.linkedin.com to in.linkedin.com.
         dom = entry.get("domain")
         if isinstance(dom, str) and dom:
-            cookie["domain"] = dom.lstrip(".")
+            if "linkedin.com" in dom.lower():
+                cookie["domain"] = ".linkedin.com"
+            else:
+                cookie["domain"] = dom.lstrip(".")
 
         # Path
         path = entry.get("path")

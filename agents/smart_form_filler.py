@@ -18,13 +18,23 @@ from submit_gate import safety_gate
 
 
 def _cover_note(config):
-    """The cover/why text to fill: JD-tailored note when available, else the
-    static one. Fail-open to the raw config value if the backend isn't on path."""
+    """The cover/why text to fill: JD-tailored note when available, else
+    auto-generated via OmniRoute (llm_router), else static config cover_letter."""
     try:
-        from backend.services.cover_note import resolve_cover_note
-        return resolve_cover_note(config)
+        from backend.services.cover_note import resolve_cover_note, generate as gen_cover
+        note = resolve_cover_note(config)
+        if note:
+            return note
+        generated = gen_cover(
+            (config or {}).get("current_jd_text") or (config or {}).get("_current_jd") or "Software Engineering role",
+            (config or {}).get("profile") or {},
+            config=config,
+        )
+        if generated:
+            return generated
     except Exception:
-        return (config or {}).get("cover_letter", "")
+        pass
+    return (config or {}).get("cover_letter", "")
 
 
 def try_click(driver, element):
