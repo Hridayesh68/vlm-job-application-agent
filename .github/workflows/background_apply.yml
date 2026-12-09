@@ -1,0 +1,50 @@
+name: Background Job Apply (Naukri & Internshala)
+
+on:
+  schedule:
+    # 9:00 AM, 1:00 PM, 7:00 PM IST (UTC+5:30)
+    - cron: '30 3 * * *'
+    - cron: '30 7 * * *'
+    - cron: '30 13 * * *'
+  workflow_dispatch:
+
+jobs:
+  apply-background:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: background_runner
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Install Playwright & dependencies
+        run: |
+          pip install -r requirements.txt
+          playwright install chromium
+
+      - name: Run Naukri & Internshala bots
+        env:
+          NAUKRI_EMAIL: ${{ secrets.NAUKRI_EMAIL }}
+          NAUKRI_PASSWORD: ${{ secrets.NAUKRI_PASSWORD }}
+          INTERNSHALA_EMAIL: ${{ secrets.INTERNSHALA_EMAIL }}
+          INTERNSHALA_PASSWORD: ${{ secrets.INTERNSHALA_PASSWORD }}
+        run: |
+          python main.py --platform naukri || true
+          python main.py --platform internshala || true
+
+      - name: Upload applied jobs artifact
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: applied-jobs-db
+          path: |
+            background_runner/*.db
+            background_runner/*.csv
+          if-no-files-found: ignore
