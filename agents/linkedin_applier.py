@@ -1665,14 +1665,26 @@ def run(driver, config, applied_count, max_jobs, applied_urls=None, dry_run=Fals
 
                     driver.get(search_url)
                     time.sleep(5)
-                    # Handle LinkedIn HTTP 429 rate-limit / error page with backoff + simpler URL
+                    # Handle LinkedIn HTTP 429 rate-limit / error page via on-page Jobs search
                     page_src = (driver.page_source or "")
                     if "HTTP ERROR 429" in page_src or "isn’t working" in page_src or "isn't working" in page_src:
-                        print("  [LinkedIn] ⚠️ Hit HTTP 429 / rate-limit page — backing off 15s and retrying simpler search URL...")
-                        time.sleep(15)
-                        fallback_url = f"https://www.linkedin.com/jobs/search/?keywords={kw_q}&location={loc_q}&f_AL=true"
-                        driver.get(fallback_url)
-                        time.sleep(5)
+                        print("  [LinkedIn] ⚠️ Hit HTTP 429 on direct search URL — trying on-page Jobs search bar...", flush=True)
+                        time.sleep(10)
+                        try:
+                            driver.get("https://www.linkedin.com/jobs/")
+                            time.sleep(4)
+                            from selenium.webdriver.common.keys import Keys
+                            kw_input = driver.find_element(By.CSS_SELECTOR, "input[aria-label*='Search by title'], input[id*='jobs-search-box-keyword']")
+                            kw_input.clear()
+                            kw_input.send_keys(str(keyword))
+                            kw_input.send_keys(Keys.RETURN)
+                            time.sleep(5)
+                        except Exception:
+                            pass
+                        page_src = (driver.page_source or "")
+                        if "HTTP ERROR 429" in page_src or "isn’t working" in page_src or "isn't working" in page_src:
+                            print("  [LinkedIn] ❌ LinkedIn HTTP 429 rate-limit persists — stopping Phase 1 to cool down.", flush=True)
+                            return applied_count
 
                     before = _handled(config, applied_count)
                     applied_count = apply_from_search_page(

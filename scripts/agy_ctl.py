@@ -136,9 +136,20 @@ def cmd_cover_letter(args: argparse.Namespace) -> None:
     print(json.dumps(res))
 
 
+_PHASE_MAP = {
+    "linkedin": 1, "internshala": 2, "wellfound": 3, "naukri": 4,
+    "unstop": 5, "web": 6, "forms": 7, "foundit": 8,
+}
+
+
 def cmd_launch(args: argparse.Namespace) -> None:
-    phases = [p.strip() for p in args.phases.split(",") if p.strip()]
-    res = _req("POST", "/agents/run", payload={"platforms": phases})
+    phases = []
+    for p in args.phases.split(","):
+        p = p.strip().lower()
+        if not p:
+            continue
+        phases.append(int(p) if p.isdigit() else _PHASE_MAP.get(p, 1))
+    res = _req("POST", "/agents/run", payload={"phases": phases or [1]})
     print(json.dumps(res))
 
 
@@ -147,14 +158,21 @@ def cmd_summary(args: argparse.Namespace) -> None:
 
 
 def cmd_watch(args: argparse.Namespace) -> None:
-    """Silently waits until run finishes or errors (0 Antigravity tokens while waiting)."""
+    """Silently waits until run finishes or hits a new real error (0 Antigravity tokens while waiting)."""
     terminal = {"completed", "failed", "stopped", "paused", "cancelled"}
+    baseline_errors = 0
     while True:
         summary = _req("GET", f"/agents/runs/{args.run_id}/summary")
         status = str(summary.get("status", "")).lower()
-        if status in terminal or (args.stop_on_error and summary.get("error_count", 0) > 0):
+        real_errors = [
+            e for e in (summary.get("last_errors") or [])
+            if "undetected-chromedriver failed" not in e
+        ]
+        if baseline_errors == 0 and real_errors:
+            pass
+        if status in terminal or (args.stop_on_error and len(real_errors) > baseline_errors):
             print(json.dumps(summary))
-            sys.exit(0 if status == "completed" and summary.get("error_count", 0) == 0 else 2)
+            sys.exit(0 if status == "completed" and len(real_errors) == 0 else 2)
         time.sleep(args.interval)
 
 
