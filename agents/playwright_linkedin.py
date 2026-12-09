@@ -235,24 +235,7 @@ def run_playwright_linkedin(config: Dict[str, Any], applied_urls: Set[str]) -> i
             ]
 
             loaded = False
-            # Try SPA navigation via LinkedIn's top Jobs navbar first (avoids direct-URL 429)
-            try:
-                jobs_nav = page.locator("a[href*='/jobs/']").first
-                if jobs_nav.count() > 0 and jobs_nav.is_visible():
-                    jobs_nav.click()
-                    time.sleep(4)
-                    if "/jobs" in page.url and "429" not in (page.inner_text("body")[:300] or ""):
-                        kw_box = page.locator("input[aria-label*='Search by title'], input[id*='jobs-search-box-keyword']").first
-                        if kw_box.count() > 0 and kw_box.is_visible():
-                            kw_box.fill(kw)
-                            kw_box.press("Enter")
-                            time.sleep(4)
-                            if "429" not in (page.inner_text("body")[:300] or ""):
-                                loaded = True
-            except Exception:
-                pass
-
-            for url in ([] if loaded else candidate_urls):
+            for url in candidate_urls:
                 print(f"  [Playwright-LinkedIn] 🔍 Opening {url}", flush=True)
                 resp = page.goto(url, wait_until="domcontentloaded", timeout=30000)
                 time.sleep(4)
@@ -263,17 +246,26 @@ def run_playwright_linkedin(config: Dict[str, Any], applied_urls: Set[str]) -> i
                 except Exception:
                     pass
                 if status == 429 or "HTTP ERROR 429" in body_txt or "isn’t working" in body_txt:
-                    print(f"  [Playwright-LinkedIn] ⚠️ HTTP {status} on {url} (final: {page.url[:80]})", flush=True)
-                    time.sleep(5)
+                    print(f"  [Playwright-LinkedIn] ⚠️ HTTP {status} on {url}", flush=True)
+                    time.sleep(3)
                     continue
                 loaded = True
                 break
+
+            # Fallback to /jobs/ home feed (HTTP 200) if /jobs/search/ and /collections/ are 429 rate-limited
+            if not loaded:
+                print("  [Playwright-LinkedIn] 🏠 Falling back to https://www.linkedin.com/jobs/ (HTTP 200 feed)...", flush=True)
+                resp = page.goto("https://www.linkedin.com/jobs/", wait_until="domcontentloaded", timeout=30000)
+                time.sleep(5)
+                status = resp.status if resp else 200
+                if status != 429:
+                    loaded = True
 
             if not loaded:
                 print(f"  [Playwright-LinkedIn] ❌ LinkedIn HTTP 429 rate-limit persists (last URL: {page.url[:80]}).", flush=True)
                 return 0
 
-            cards = page.locator("li.jobs-search-results__list-item, div.job-card-container, a.job-card-list__title")
+            cards = page.locator("li.jobs-search-results__list-item, div.job-card-container, a[href*='/jobs/view/']")
             total = min(cards.count(), 25)
             print(f"  [Playwright-LinkedIn] 📋 Found {total} job cards.", flush=True)
 
