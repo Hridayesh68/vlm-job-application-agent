@@ -1635,7 +1635,8 @@ def run(driver, config, applied_count, max_jobs, applied_urls=None, dry_run=Fals
                             jt_codes = ["I"]
                         else:
                             jt_codes = ["F"]
-                    jt_param = "".join(f"&f_JT={c}" for c in jt_codes)
+                    jt_codes = sorted(jt_codes)
+                    jt_param = f"&f_JT={'%2C'.join(jt_codes)}" if jt_codes else ""
 
                     has_intern = "I" in jt_codes
                     has_fulltime = any(c in jt_codes for c in ("F", "C", "P"))
@@ -1646,10 +1647,13 @@ def run(driver, config, applied_count, max_jobs, applied_urls=None, dry_run=Fals
                     else:
                         fe_param = "&f_E=2%2C3%2C4"
 
+                    import urllib.parse as _up
+                    kw_q = _up.quote(str(keyword), safe="")
+                    loc_q = _up.quote(str(location), safe="")
                     search_url = (
                         f"https://www.linkedin.com/jobs/search/?"
-                        f"keywords={keyword.replace(' ', '%20')}"
-                        f"&location={location.replace(' ', '%20')}"
+                        f"keywords={kw_q}"
+                        f"&location={loc_q}"
                         f"&f_AL=true"
                         f"{fe_param}"
                         f"{jt_param}"
@@ -1661,6 +1665,14 @@ def run(driver, config, applied_count, max_jobs, applied_urls=None, dry_run=Fals
 
                     driver.get(search_url)
                     time.sleep(5)
+                    # Handle LinkedIn HTTP 429 rate-limit / error page with backoff + simpler URL
+                    page_src = (driver.page_source or "")
+                    if "HTTP ERROR 429" in page_src or "isn’t working" in page_src or "isn't working" in page_src:
+                        print("  [LinkedIn] ⚠️ Hit HTTP 429 / rate-limit page — backing off 15s and retrying simpler search URL...")
+                        time.sleep(15)
+                        fallback_url = f"https://www.linkedin.com/jobs/search/?keywords={kw_q}&location={loc_q}&f_AL=true"
+                        driver.get(fallback_url)
+                        time.sleep(5)
 
                     before = _handled(config, applied_count)
                     applied_count = apply_from_search_page(
