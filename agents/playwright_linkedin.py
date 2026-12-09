@@ -1,0 +1,301 @@
+"""
+Playwright Firefox LinkedIn Easy Apply Agent
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+Replaces Selenium + undetected-chromedriver for Phase 1 to eliminate Chrome
+driver mismatches and minimize HTTP 429 blocks.
+
+Features:
+  - Injects saved LinkedIn cookies (`li_at`, etc.) into Playwright Firefox context.
+  - Searches via `/jobs/collections/recommended/`, `/jobs/collections/easy-apply/`,
+    and `/jobs/search/?keywords=...&f_AL=true` with human-like pacing.
+  - Fills Easy Apply forms using profile/CV data + `answer_bank.lookup_or_generate`
+    (OmniRoute) + `resume_path` upload + Playwright Set-of-Mark VLM fallback.
+  - Reports every application via `backend.services.apply_decision.report_job`
+    so it appears in the web app UI and SQLite `applications` table.
+"""
+from __future__ import annotations
+
+import json
+import os
+import re
+import time
+from pathlib import Path
+from typing import Any, Dict, List, Set
+
+from playwright.sync_api import sync_playwright
+
+import answer_bank
+import llm_router
+
+_SAMESITE_MAP = {
+    "no_restriction": "None",
+    "none": "None",
+    "lax": "Lax",
+    "strict": "Strict",
+}
+
+
+def _to_playwright_cookies(cookies_json: str) -> List[Dict[str, Any]]:
+    try:
+        raw = json.loads(cookies_json or "[]")
+    except Exception:
+        return []
+    out: List[Dict[str, Any]] = []
+    for c in raw:
+        if not isinstance(c, dict) or not c.get("name") or c.get("value") is None:
+            continue
+        dom = str(c.get("domain") or ".linkedin.com")
+        if "linkedin.com" in dom.lower():
+            dom = ".linkedin.com"
+        ck: Dict[str, Any] = {
+            "name": str(c["name"]),
+            "value": str(c["value"]),
+            "domain": dom,
+            "path": str(c.get("path") or "/"),
+            "secure": bool(c.get("secure", True)),
+            "httpOnly": bool(c.get("httpOnly", False)),
+        }
+        ss = str(c.get("sameSite") or "").strip().lower()
+        if ss in _SAMESITE_MAP:
+            ck["sameSite"] = _SAMESITE_MAP[ss]
+        exp = c.get("expirationDate") or c.get("expiry")
+        if isinstance(exp, (int, float)) and exp > 0 and not c.get("session"):
+            ck["expires"] = int(exp)
+        out.append(ck)
+    return out
+
+
+def _fill_easy_apply_modal(page, config: Dict[str, Any], job_title: str) -> bool:
+    """Walk up to 8 steps of a LinkedIn Easy Apply modal. Returns True if submitted."""
+    resume_path = str(config.get("resume_path") or "")
+    phone = str(config.get("phone") or (config.get("profile") or {}).get("phone") or "")
+    email = str(config.get("email") or (config.get("profile") or {}).get("email") or "")
+    name = str(config.get("name") or (config.get("profile") or {}).get("full_name") or "")
+
+    for step in range(8):
+        time.sleep(1.5)
+        modal = page.locator("div.jobs-easy-apply-modal, div[role='dialog']").first
+        if modal.count() == 0:
+            break
+
+        # 1. Upload CV if file input is present
+        if resume_path and Path(resume_path).is_file():
+            file_inputs = modal.locator("input[type='file']")
+            for i in range(file_inputs.count()):
+                try:
+                    file_inputs.nth(i).set_input_files(resume_path)
+                    time.sleep(1)
+                except Exception:
+                    pass
+
+        # 2. Fill visible text/number/email/tel inputs & textareas
+        inputs = modal.locator("input:not([type='hidden']):not([type='file']):not([type='radio']):not([type='checkbox']), textarea")
+        for i in range(inputs.count()):
+            inp = inputs.nth(i)
+            try:
+                if not inp.is_visible():
+                    continue
+                cur = (inp.input_value() or "").strip()
+                if cur:
+                    continue
+                aria = (inp.get_attribute("aria-label") or inp.get_attribute("placeholder") or inp.get_attribute("name") or "").lower()
+                val = ""
+                if "phone" in aria or "mobile" in aria:
+                    val = phone
+                elif "email" in aria:
+                    val = email
+                elif "name" in aria:
+                    val = name
+                else:
+                    val = answer_bank.lookup_or_generate(
+                        aria or f"Question in {job_title}",
+                        config,
+                        job_profile=job_title,
+                    ) or ""
+                if val:
+                    inp.fill(str(val)[:500])
+            except Exception:
+                pass
+
+        # 3. Handle <select> dropdowns
+        selects = modal.locator("select")
+        for i in range(selects.count()):
+            sel = selects.nth(i)
+            try:
+                if not sel.is_visible():
+                    continue
+                cur = (sel.input_value() or "").strip().lower()
+                if cur and cur not in ("select an option", ""):
+                    continue
+                opts = sel.locator("option")
+                if opts.count() > 1:
+                    first_valid = opts.nth(1).get_attribute("value")
+                    if first_valid:
+                        sel.select_option(first_valid)
+            except Exception:
+                pass
+
+        # 4. Check if Submit / Review / Next button is present
+        submit_btn = modal.locator("button:has-text('Submit application'), button[aria-label*='Submit application']").first
+        if submit_btn.count() > 0 and submit_btn.is_visible():
+            if os.environ.get("JOBAGENT_DRY_RUN") == "1":
+                print(f"  [Playwright-LinkedIn] 🧪 DRY_RUN: Ready to submit '{job_title}'", flush=True)
+                return False
+            submit_btn.click()
+            time.sleep(2.5)
+            print(f"  [Playwright-LinkedIn] ✅ Submitted: {job_title}", flush=True)
+            return True
+
+        next_btn = modal.locator("button:has-text('Next'), button:has-text('Review'), button[aria-label*='Continue'], button[aria-label*='Review']").first
+        if next_btn.count() > 0 and next_btn.is_visible():
+            next_btn.click()
+            continue
+
+        # 5. SoM VLM fallback if modal is stuck
+        try:
+            png = page.screenshot()
+            raw = llm_router.generate_vision(
+                f"LinkedIn Easy Apply modal for '{job_title}'. What button text should we click next (Next/Review/Submit)? Reply with ONLY the button text.",
+                png,
+                max_tokens=30,
+            )
+            if raw:
+                btn = modal.locator(f"button:has-text('{raw.strip()[:40]}')").first
+                if btn.count() > 0 and btn.is_visible():
+                    btn.click()
+                    continue
+        except Exception:
+            pass
+        break
+
+    # Close stuck modal
+    try:
+        close_btn = page.locator("button[aria-label='Dismiss']").first
+        if close_btn.count() > 0:
+            close_btn.click()
+            time.sleep(0.5)
+            discard = page.locator("button:has-text('Discard')").first
+            if discard.count() > 0:
+                discard.click()
+    except Exception:
+        pass
+    return False
+
+
+def run_playwright_linkedin(config: Dict[str, Any], applied_urls: Set[str]) -> int:
+    """Run Phase 1 (LinkedIn Easy Apply) in Playwright Firefox."""
+    cookies_json = str(config.get("linkedin_cookies") or "")
+    creds = config.get("linkedin") or {}
+    max_jobs = int(config.get("max_jobs_per_day") or 10)
+    keywords = config.get("keywords") or ["Software Engineer"]
+    headless = bool(config.get("headless", False))
+    applied_count = 0
+
+    pw_cookies = _to_playwright_cookies(cookies_json)
+    if not pw_cookies and not (creds.get("email") and creds.get("password")):
+        print("  [Playwright-LinkedIn] ❌ No LinkedIn cookies or credentials configured.", flush=True)
+        return 0
+
+    profile_dir = str(Path("chrome_profile_pw_linkedin").resolve())
+    with sync_playwright() as p:
+        context = p.firefox.launch_persistent_context(
+            profile_dir,
+            headless=headless,
+            viewport={"width": 1280, "height": 860},
+        )
+        try:
+            if pw_cookies:
+                context.add_cookies(pw_cookies)
+                print(f"  [Playwright-LinkedIn] 🍪 Injected {len(pw_cookies)} cookies into Firefox.", flush=True)
+
+            page = context.pages[0] if context.pages else context.new_page()
+            page.goto("https://www.linkedin.com/feed/", wait_until="domcontentloaded", timeout=30000)
+            time.sleep(3)
+
+            if "login" in page.url.lower() or "authwall" in page.url.lower():
+                if creds.get("email") and creds.get("password"):
+                    page.goto("https://www.linkedin.com/login", wait_until="domcontentloaded", timeout=30000)
+                    page.fill("#username", creds["email"])
+                    page.fill("#password", creds["password"])
+                    page.click("button[type='submit']")
+                    time.sleep(5)
+                else:
+                    print(f"  [Playwright-LinkedIn] ❌ Session not authenticated (URL: {page.url}). Re-export cookies.", flush=True)
+                    return 0
+
+            print("  [Playwright-LinkedIn] ✅ Logged into LinkedIn via Playwright Firefox!", flush=True)
+
+            import urllib.parse as _up
+            kw = str(keywords[0])
+            kw_q = _up.quote(kw, safe="")
+            candidate_urls = [
+                f"https://www.linkedin.com/jobs/search/?keywords={kw_q}&f_AL=true",
+                "https://www.linkedin.com/jobs/collections/easy-apply/",
+                "https://www.linkedin.com/jobs/collections/recommended/",
+            ]
+
+            loaded = False
+            for url in candidate_urls:
+                print(f"  [Playwright-LinkedIn] 🔍 Opening {url}", flush=True)
+                resp = page.goto(url, wait_until="domcontentloaded", timeout=30000)
+                time.sleep(4)
+                status = resp.status if resp else 200
+                body_txt = ""
+                try:
+                    body_txt = page.inner_text("body")[:500]
+                except Exception:
+                    pass
+                if status == 429 or "HTTP ERROR 429" in body_txt or "isn’t working" in body_txt:
+                    print(f"  [Playwright-LinkedIn] ⚠️ HTTP 429 on {url} — trying next URL...", flush=True)
+                    time.sleep(5)
+                    continue
+                loaded = True
+                break
+
+            if not loaded:
+                print("  [Playwright-LinkedIn] ❌ LinkedIn HTTP 429 rate-limit persists across all URLs.", flush=True)
+                return 0
+
+            cards = page.locator("li.jobs-search-results__list-item, div.job-card-container, a.job-card-list__title")
+            total = min(cards.count(), 25)
+            print(f"  [Playwright-LinkedIn] 📋 Found {total} job cards.", flush=True)
+
+            for idx in range(total):
+                if applied_count >= max_jobs:
+                    break
+                try:
+                    card = cards.nth(idx)
+                    card.scroll_into_view_if_needed()
+                    card.click()
+                    time.sleep(2)
+
+                    job_url = page.url.split("?")[0]
+                    if job_url in applied_urls:
+                        continue
+                    title = "LinkedIn Role"
+                    try:
+                        title = page.locator("h1, h2.t-24").first.inner_text().strip()[:120]
+                    except Exception:
+                        pass
+
+                    easy_btn = page.locator("button.jobs-apply-button:has-text('Easy Apply'), button[aria-label*='Easy Apply']").first
+                    if easy_btn.count() == 0 or not easy_btn.is_visible():
+                        continue
+
+                    easy_btn.click()
+                    time.sleep(1.5)
+                    if _fill_easy_apply_modal(page, config, title):
+                        applied_urls.add(job_url)
+                        applied_count += 1
+                        try:
+                            from backend.services.apply_decision import report_job
+                            report_job(config, "applied", title=title, company="LinkedIn", url=job_url)
+                        except Exception:
+                            pass
+                except Exception as e:
+                    print(f"  [Playwright-LinkedIn] ⚠️ Card {idx} error: {e}", flush=True)
+                    continue
+        finally:
+            context.close()
+
+    return applied_count

@@ -37,7 +37,18 @@ def main():
 
     if not has_pwd and not has_cookies:
         print("  [LinkedIn] ❌ Neither password nor cookies are set. Please configure credentials or session cookies.")
-        return
+        return 0
+
+    # Use Playwright Firefox for Phase 1 (bulletproof against Chrome 429 & uc mismatches)
+    try:
+        import playwright_linkedin
+        applied_urls = get_applied_urls(tracker)
+        total_applied = playwright_linkedin.run_playwright_linkedin(CONFIG, applied_urls)
+        save_tracker(tracker)
+        print(f"  [LinkedIn] ✅ Phase 1 complete — Applied: {total_applied}", flush=True)
+        return total_applied
+    except Exception as e:
+        print(f"  [LinkedIn] ⚠️ Playwright Phase 1 error ({e}) — falling back to Selenium.", flush=True)
 
     # Create ONE browser session and login ONCE — shared across all agents
     driver = create_driver(headless=CONFIG.get("headless", False))
