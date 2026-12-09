@@ -17,6 +17,18 @@ fi
 
 mkdir -p /tmp/jadb
 
+# Safely export backend/.env so llm_router.py and agent subprocesses see OMNIROUTE_* vars
+if [ -f "$ROOT_DIR/backend/.env" ]; then
+  while IFS= read -r line || [ -n "$line" ]; do
+    case "$line" in
+      ''|'#'*) continue ;;
+    esac
+    key="${line%%=*}"
+    val="${line#*=}"
+    export "$key=$val"
+  done < "$ROOT_DIR/backend/.env"
+fi
+
 echo "Starting VLM Job Application Agent (LAN-accessible)..."
 echo "  Local PC:   http://localhost:3000"
 echo "  Phone/WiFi: http://${LAN_IP}:3000"

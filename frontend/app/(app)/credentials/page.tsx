@@ -487,12 +487,17 @@ export default function CredentialsPage() {
 
   // ── LinkedIn cookie bypass handlers ──────────────────────────────────────
   async function saveLinkedInCookies() {
-    const text = cookiesText.trim()
+    let text = cookiesText.replace(/^\uFEFF/, '').trim()
     if (!text) { setCookieMsg('Paste your LinkedIn cookies JSON first.'); setCookieStatus('error'); return }
+    const start = text.indexOf('[')
+    const end = text.lastIndexOf(']')
+    if (start !== -1 && end > start) {
+      text = text.slice(start, end + 1)
+    }
     try {
       JSON.parse(text)
     } catch {
-      setCookieMsg('Invalid JSON. Copy the exact output from the cookie export extension.')
+      setCookieMsg('Invalid JSON. Make sure you copied the full [...] array from the cookie export extension.')
       setCookieStatus('error')
       return
     }
