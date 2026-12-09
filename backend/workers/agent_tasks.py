@@ -571,6 +571,9 @@ def _build_config(user, profile) -> dict:
     naukri_creds = {"email": cred("naukri", "email"), "password": cred("naukri", "password")}
     unstop_creds = {"email": cred("unstop", "email"), "password": cred("unstop", "password")}
     wellfound_creds = {"email": cred("wellfound", "email"), "password": cred("wellfound", "password")}
+    foundit_creds = {"email": cred("foundit", "email"), "password": cred("foundit", "password")}
+    foundit_cookies_raw = creds.get("foundit_cookies") or ""
+    foundit_cookies_json = _decrypt(foundit_cookies_raw) if foundit_cookies_raw else ""
 
     # ──────────────────────────────────────────────────────────────────────────
     # Return a PLAIN dict to avoid pickling/deepcopy locks from SQLAlchemy/ORM.
@@ -593,6 +596,9 @@ def _build_config(user, profile) -> dict:
         "naukri": naukri_creds,
         "unstop": unstop_creds,
         "wellfound": wellfound_creds,
+        "foundit": foundit_creds,
+        "foundit_cookies": foundit_cookies_json,
+        "fit_gate_enabled": bool(prefs.get("fit_gate_enabled", False)),
 
         "keywords": list(prefs.get("keywords") or []),
         "locations": list(prefs.get("locations") or []),

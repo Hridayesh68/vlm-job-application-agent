@@ -309,6 +309,72 @@ async def delete_linkedin_cookies(
     return {"message": "LinkedIn cookies removed."}
 
 
+# ── Foundit Session Cookies (dual-auth alongside email/password) ─────────────
+
+class FounditCookiesRequest(BaseModel):
+    cookies_json: str   # raw JSON exported from browser cookie extension
+
+
+@router.post("/foundit-cookies")
+async def save_foundit_cookies(
+    body: FounditCookiesRequest,
+    user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    """Store encrypted Foundit session cookies alongside email/password credentials."""
+    import json as _json
+    try:
+        parsed = _json.loads(body.cookies_json)
+        if not isinstance(parsed, list) or len(parsed) == 0:
+            raise ValueError("Must be a non-empty JSON array of cookies")
+    except (_json.JSONDecodeError, ValueError) as exc:
+        raise HTTPException(400, f"Invalid Foundit cookies JSON: {exc}")
+
+    from backend.services.crypto_service import encrypt
+    profile = await _get_profile(user, db)
+    creds = dict(profile.platform_passwords or {})
+    creds["foundit_cookies"] = encrypt(body.cookies_json)
+    profile.platform_passwords = creds
+    flag_modified(profile, "platform_passwords")
+    await db.commit()
+    return {"message": f"Saved {len(parsed)} Foundit cookies (encrypted).", "count": len(parsed)}
+
+
+@router.get("/foundit-cookies-status")
+async def foundit_cookies_status(
+    user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    import json as _json
+    from backend.services.crypto_service import decrypt
+    profile = await _get_profile(user, db)
+    creds = profile.platform_passwords or {}
+    blob = creds.get("foundit_cookies")
+    if not blob:
+        return {"stored": False, "count": 0, "ready": False}
+    try:
+        parsed = _json.loads(decrypt(blob))
+        count = len(parsed) if isinstance(parsed, list) else 0
+        return {"stored": True, "count": count, "ready": count > 0}
+    except Exception:
+        return {"stored": True, "count": 0, "ready": False,
+                "error": "Could not decrypt stored Foundit cookies — please re-upload."}
+
+
+@router.delete("/foundit-cookies")
+async def delete_foundit_cookies(
+    user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    profile = await _get_profile(user, db)
+    creds = dict(profile.platform_passwords or {})
+    creds.pop("foundit_cookies", None)
+    profile.platform_passwords = creds
+    flag_modified(profile, "platform_passwords")
+    await db.commit()
+    return {"message": "Foundit cookies removed."}
+
+
 # ── Credentials Status (which platforms have creds stored) ───────────────────
 @router.get("/credentials-status")
 async def credentials_status(
@@ -319,7 +385,11 @@ async def credentials_status(
     creds = profile.platform_passwords or {}
     return {
         platform: platform in creds
-        for platform in ["linkedin", "wellfound", "internshala", "unstop", "naukri"]
+        for platform in [
+            "linkedin", "linkedin_cookies",
+            "foundit", "foundit_cookies",
+            "wellfound", "internshala", "unstop", "naukri",
+        ]
     }
 
 

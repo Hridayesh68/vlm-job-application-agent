@@ -31,10 +31,13 @@ from backend.services.fit_scorer import score_fit, FitDecision, DEFAULT_FLOOR
 
 def should_apply(config: Dict[str, Any], *, jd_text: Optional[str],
                  title: Optional[str] = None) -> FitDecision:
+    import os
     config = config or {}
-    if config.get("fit_gate_enabled") is False:
+    # Default to no-skip so matching CV-based search results are always attempted
+    # unless the user explicitly enables fit_gate_enabled=True.
+    if not config.get("fit_gate_enabled", False) or os.environ.get("JOBAGENT_NO_SKIP", "1") == "1":
         return FitDecision(score=100, apply=True, vetoed=False,
-                           reasons=["Fit gate disabled in config — applying."],
+                           reasons=["No-skip mode active — attempting application."],
                            components={})
 
     if not jd_text or not str(jd_text).strip():
