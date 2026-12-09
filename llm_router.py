@@ -279,6 +279,54 @@ def _record_usage_safe(**kwargs) -> bool:
         return False
 
 
+def generate_vision(
+    prompt: str,
+    image_bytes: bytes,
+    *,
+    max_tokens: int = 400,
+    temperature: float = 0.1,
+) -> Optional[str]:
+    """Send a PNG screenshot + text prompt to OmniRoute's OpenAI-compatible
+    multimodal `/chat/completions` endpoint (used by Set-of-Mark VLM fallback)."""
+    api_key = os.environ.get("OMNIROUTE_API_KEY", "")
+    if not api_key or not image_bytes:
+        return None
+    try:
+        import base64
+        import json
+        import urllib.request
+
+        b64 = base64.b64encode(image_bytes).decode("ascii")
+        base = os.environ.get("OMNIROUTE_BASE_URL", "http://localhost:20128/v1").rstrip("/")
+        model = os.environ.get("OMNIROUTE_VISION_MODEL") or os.environ.get("OMNIROUTE_MODEL", "job-apply-combo")
+        body = json.dumps({
+            "model": model,
+            "messages": [{
+                "role": "user",
+                "content": [
+                    {"type": "text", "text": prompt},
+                    {"type": "image_url", "image_url": {"url": f"data:image/png;base64,{b64}"}},
+                ],
+            }],
+            "max_tokens": max_tokens,
+            "temperature": temperature,
+        }).encode()
+        req = urllib.request.Request(
+            base + "/chat/completions", data=body, method="POST",
+            headers={
+                "Content-Type": "application/json",
+                "Authorization": f"Bearer {api_key}",
+            },
+        )
+        with urllib.request.urlopen(req, timeout=60) as resp:
+            data = json.loads(resp.read().decode())
+        text = (data["choices"][0]["message"].get("content") or "").strip()
+        return text or None
+    except Exception as e:
+        _note_error("omniroute_vision", e)
+        return None
+
+
 def reset_clients() -> None:
     """Drop cached clients — useful when a user rotates their API key mid-process."""
     global _ollama_alive_cache
