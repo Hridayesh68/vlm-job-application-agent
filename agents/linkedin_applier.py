@@ -1665,11 +1665,28 @@ def run(driver, config, applied_count, max_jobs, applied_urls=None, dry_run=Fals
 
                     driver.get(search_url)
                     time.sleep(5)
-                    # Handle LinkedIn HTTP 429 rate-limit / error page via on-page Jobs search
-                    page_src = (driver.page_source or "")
-                    if "HTTP ERROR 429" in page_src or "isn’t working" in page_src or "isn't working" in page_src:
-                        print("  [LinkedIn] ⚠️ Hit HTTP 429 on direct search URL — trying on-page Jobs search bar...", flush=True)
-                        time.sleep(10)
+                    # Handle LinkedIn HTTP 429 rate-limit / error page via alternate URLs + on-page search
+                    def _is_429_page() -> bool:
+                        src = (driver.page_source or "")
+                        return "HTTP ERROR 429" in src or "isn’t working" in src or "isn't working" in src
+
+                    if _is_429_page():
+                        print("  [LinkedIn] ⚠️ Hit HTTP 429 on primary search URL — trying alternate LinkedIn job URLs...", flush=True)
+                        alt_urls = [
+                            "https://www.linkedin.com/jobs/collections/recommended/",
+                            "https://www.linkedin.com/jobs/collections/easy-apply/",
+                            f"https://www.linkedin.com/jobs/search/?keywords={kw_q}&f_AL=true",
+                        ]
+                        for alt in alt_urls:
+                            time.sleep(6)
+                            driver.get(alt)
+                            time.sleep(4)
+                            if not _is_429_page():
+                                print(f"  [LinkedIn] ✅ Alternate URL loaded: {alt}", flush=True)
+                                break
+                    if _is_429_page():
+                        print("  [LinkedIn] ⚠️ Alternate URLs hit 429 — trying on-page Jobs search bar...", flush=True)
+                        time.sleep(6)
                         try:
                             driver.get("https://www.linkedin.com/jobs/")
                             time.sleep(4)
@@ -1681,9 +1698,8 @@ def run(driver, config, applied_count, max_jobs, applied_urls=None, dry_run=Fals
                             time.sleep(5)
                         except Exception:
                             pass
-                        page_src = (driver.page_source or "")
-                        if "HTTP ERROR 429" in page_src or "isn’t working" in page_src or "isn't working" in page_src:
-                            print("  [LinkedIn] ❌ LinkedIn HTTP 429 rate-limit persists — stopping Phase 1 to cool down.", flush=True)
+                        if _is_429_page():
+                            print("  [LinkedIn] ❌ LinkedIn HTTP 429 rate-limit persists across all alternate URLs — stopping Phase 1.", flush=True)
                             return applied_count
 
                     before = _handled(config, applied_count)
