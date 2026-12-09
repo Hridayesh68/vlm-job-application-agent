@@ -406,6 +406,32 @@ async def get_run_logs(
     from backend.schemas.agent import LogResponse
     return [LogResponse.model_validate(log) for log in logs]
 
+
+@router.get("/runs/{run_id}/summary")
+async def get_run_summary(
+    run_id: str,
+    user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    """Compact, low-token run digest for Antigravity Agentic Control Mode.
+    Returns status, counts, and at most the last 10 error lines."""
+    from backend.models.agent_run import AgentLog
+    run = await _owned_run_or_404(db, run_id, user)
+    err_res = await db.execute(
+        select(AgentLog).where(
+            AgentLog.run_id == uuid.UUID(run_id),
+            AgentLog.event_type == "error",
+        ).order_by(AgentLog.created_at.desc()).limit(10)
+    )
+    err_logs = list(reversed(err_res.scalars().all()))
+    return {
+        "run_id": str(run.id),
+        "status": run.status.value if hasattr(run.status, "value") else str(run.status),
+        "applied_count": getattr(run, "jobs_applied", 0) or 0,
+        "error_count": len(err_logs),
+        "last_errors": [(l.message or "")[:200] for l in err_logs],
+    }
+
 @router.post("/runs/{run_id}/analyze")
 async def analyze_run_logs(
     run_id: str,
