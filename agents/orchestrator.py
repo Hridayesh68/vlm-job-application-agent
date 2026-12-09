@@ -43,6 +43,7 @@ import job_finder
 import google_form_filler
 import web_search_applier
 import wellfound_applier
+import foundit_applier
 import other_platforms
 from main import load_tracker, save_tracker, get_applied_urls, add_applied_urls
 
@@ -571,6 +572,25 @@ def run_unstop_phase():
 # ─────────────────────────────────────────────
 #  MAIN
 # ─────────────────────────────────────────────
+def run_foundit_phase():
+    """Phase 8 — Foundit (foundit.in) Auto-Apply with dual-auth (cookies + password)."""
+    print("\n[Phase 8 — Foundit] Starting...")
+    driver = None
+    try:
+        driver = create_driver(profile_suffix="foundit")
+        tracker = load_tracker()
+        applied_urls = get_applied_urls(tracker)
+        count = foundit_applier.apply_foundit(driver, CONFIG, applied_urls)
+        add_applied_urls(tracker, applied_urls)
+        save_tracker(tracker)
+        return f"Foundit: {count} applied/attempted"
+    except Exception as e:
+        traceback.print_exc()
+        return f"Foundit error: {e}"
+    finally:
+        _teardown(driver, "Phase 8 — Foundit")
+
+
 def main():
     import sys
 
@@ -597,6 +617,7 @@ def main():
         5: run_unstop_phase,
         6: run_web_search_phase,
         7: run_form_fill_phase,
+        8: run_foundit_phase,
     }
 
     # Allow running specific phases: python orchestrator.py 1 4
