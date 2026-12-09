@@ -2,8 +2,20 @@
 set -euo pipefail
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-LAN_IP="$(hostname -I 2>/dev/null | awk '{print $1}')"
+LAN_IP="$(ip -4 addr show 2>/dev/null | awk '/inet / && !/127\.0\.0\.1/ && !/172\.17\./ {sub(/\/.*/, "", $2); print $2; exit}')"
 LAN_IP="${LAN_IP:-localhost}"
+
+VENV_BIN=""
+if [ -x "$ROOT_DIR/venv/bin/uvicorn" ]; then
+  VENV_BIN="$ROOT_DIR/venv/bin"
+elif [ -x "$ROOT_DIR/../job-autoapplier-ai-latest/venv/bin/uvicorn" ]; then
+  VENV_BIN="$ROOT_DIR/../job-autoapplier-ai-latest/venv/bin"
+fi
+if [ -n "$VENV_BIN" ]; then
+  export PATH="$VENV_BIN:$PATH"
+fi
+
+mkdir -p /tmp/jadb
 
 echo "Starting VLM Job Application Agent (LAN-accessible)..."
 echo "  Local PC:   http://localhost:3000"
@@ -14,8 +26,12 @@ cd "$ROOT_DIR"
 uvicorn backend.main:app --host 0.0.0.0 --port 8000 &
 BACKEND_PID=$!
 
-celery -A backend.workers.celery_app worker -Q agents,default &
-WORKER_PID=$!
+if command -v celery >/dev/null 2>&1; then
+  celery -A backend.workers.celery_app worker -Q agents,default &
+  WORKER_PID=$!
+else
+  WORKER_PID=""
+fi
 
 cd "$ROOT_DIR/frontend"
 npm run dev -- -H 0.0.0.0 -p 3000 &

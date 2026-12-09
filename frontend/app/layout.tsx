@@ -3,14 +3,8 @@ import "./globals.css";
 import { Providers } from "@/components/providers";
 
 export const metadata: Metadata = {
-  title: "JobAgent — AI-Powered Job Auto-Applier",
-  description: "Automate your job applications across LinkedIn, Wellfound, Internshala, and more. AI-powered resume matching, cover letters, and one-click mass apply.",
-  keywords: ["job auto applier", "AI job search", "automated applications", "LinkedIn applier", "job automation"],
-  openGraph: {
-    title: "JobAgent — AI-Powered Job Auto-Applier",
-    description: "Automate your job applications across LinkedIn, Wellfound, and more with AI.",
-    type: "website",
-  },
+  title: "Job Auto-Applier",
+  description: "Personal VLM-powered job application agent.",
 };
 
 export default function RootLayout({
@@ -19,12 +13,8 @@ export default function RootLayout({
   children: React.ReactNode;
 }>) {
   return (
-    <html lang="en" suppressHydrationWarning>
-      <head>
-        <link rel="preconnect" href="https://fonts.googleapis.com" />
-        <link rel="preconnect" href="https://fonts.gstatic.com" crossOrigin="anonymous" />
-      </head>
-      <body className="min-h-screen antialiased">
+    <html lang="en" className="dark" suppressHydrationWarning>
+      <body className="min-h-screen bg-[#0a0a0b] text-zinc-100 antialiased">
         <Providers>{children}</Providers>
       </body>
     </html>
