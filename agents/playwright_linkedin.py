@@ -26,6 +26,7 @@ from playwright.sync_api import sync_playwright
 
 import answer_bank
 import llm_router
+from som_vlm_fallback import SOM_INJECT_JS, SOM_CLEANUP_JS, _parse_actions
 
 _SAMESITE_MAP = {
     "no_restriction": "None",
@@ -63,6 +64,68 @@ def _to_playwright_cookies(cookies_json: str) -> List[Dict[str, Any]]:
             ck["expires"] = int(exp)
         out.append(ck)
     return out
+
+
+def _playwright_som_step(page, config: Dict[str, Any], goal: str, *, max_steps: int = 3) -> bool:
+    """Run Set-of-Mark VLM reasoning directly in Playwright (zero hardcoded selectors)."""
+    creds = config.get("linkedin") or {}
+    profile_ctx = {
+        "name": config.get("name", ""),
+        "email": creds.get("email") or config.get("email", ""),
+        "phone": config.get("phone", ""),
+        "has_password": bool(creds.get("password")),
+        "resume_path": config.get("resume_path", ""),
+    }
+    for _ in range(max_steps):
+        try:
+            meta = page.evaluate(SOM_INJECT_JS) or []
+            png = page.screenshot()
+        except Exception as e:
+            print(f"  [Playwright-SoM] Capture error: {e}", flush=True)
+            return False
+        finally:
+            try:
+                page.evaluate(SOM_CLEANUP_JS)
+            except Exception:
+                pass
+
+        prompt = (
+            f"Goal: {goal}\n"
+            f"Candidate context: {json.dumps(profile_ctx)}\n"
+            f"Tagged elements: {json.dumps(meta[:60])}\n"
+            "If you need to type the LinkedIn password, use the literal placeholder \"__LINKEDIN_PASSWORD__\".\n"
+            "Return ONLY a JSON array of actions using numeric [id] tags, e.g. "
+            '[{"action":"fill","id":3,"value":"..."},{"action":"click","id":5}] or [{"action":"done"}].'
+        )
+        raw = llm_router.generate_vision(prompt, png, max_tokens=350, temperature=0.1)
+        actions = _parse_actions(raw or "")
+        if not actions:
+            return False
+        for act in actions:
+            kind = str(act.get("action", "")).lower()
+            if kind == "done":
+                return True
+            if kind == "scroll":
+                page.mouse.wheel(0, 500)
+                continue
+            sid = act.get("id")
+            if sid is None:
+                continue
+            loc = page.locator(f'[data-som-id="{sid}"]').first
+            try:
+                if kind == "fill":
+                    val = str(act.get("value", ""))
+                    if val == "__LINKEDIN_PASSWORD__":
+                        val = str(creds.get("password") or "")
+                    loc.fill(val)
+                elif kind == "click":
+                    loc.click()
+                elif kind == "upload" and config.get("resume_path"):
+                    loc.set_input_files(str(config["resume_path"]))
+            except Exception as e:
+                print(f"  [Playwright-SoM] Action {kind} on [{sid}] failed: {e}", flush=True)
+        time.sleep(2)
+    return False
 
 
 def _fill_easy_apply_modal(page, config: Dict[str, Any], job_title: str) -> bool:
@@ -216,13 +279,17 @@ def run_playwright_linkedin(config: Dict[str, Any], applied_urls: Set[str]) -> i
             if feed_status == 429 or "login" in page.url.lower() or "authwall" in page.url.lower():
                 context.clear_cookies()
                 page.goto("https://www.linkedin.com/login", wait_until="domcontentloaded", timeout=30000)
-                if creds.get("email") and creds.get("password"):
-                    page.fill("#username", creds["email"])
-                    page.fill("#password", creds["password"])
-                    page.click("button[type='submit']")
-                    time.sleep(5)
-                else:
-                    print("  [Playwright-LinkedIn] 🔐 Stale/rejected cookies cleared. Please sign in once in the open Firefox window (waiting up to 90s)...", flush=True)
+                time.sleep(2)
+                # Use Set-of-Mark VLM to handle any login layout dynamically without brittle selectors
+                _playwright_som_step(
+                    page,
+                    config,
+                    "Sign in to LinkedIn using the candidate's email and __LINKEDIN_PASSWORD__, then click Sign in.",
+                    max_steps=3,
+                )
+                time.sleep(3)
+                if not any(x in page.url.lower() for x in ("/feed", "/jobs", "/mynetwork")):
+                    print("  [Playwright-LinkedIn] 🔐 Waiting up to 90s for sign-in / verification in open Firefox window...", flush=True)
                     deadline = time.time() + 90
                     while time.time() < deadline:
                         if any(x in page.url.lower() for x in ("/feed", "/jobs", "/mynetwork")):

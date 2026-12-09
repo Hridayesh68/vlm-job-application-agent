@@ -384,26 +384,29 @@ def unstop_apply(driver, keywords, locations, max_jobs, applied_count,
 # ─────────────────────────────────────────────
 
 def naukri_login(driver, email, password):
-    """Login to Naukri via Google."""
+    """Login to Naukri: use email/password directly first, then Google Auth fallback."""
+    if email and password and not password.startswith("YOUR_") and password != "GOOGLE_AUTH_ONLY":
+        print("[Naukri] Trying email/password login...")
+        try:
+            driver.get("https://www.naukri.com/nlogin/login")
+            time.sleep(3)
+            driver.find_element(By.ID, "usernameField").clear()
+            driver.find_element(By.ID, "usernameField").send_keys(email)
+            driver.find_element(By.ID, "passwordField").clear()
+            driver.find_element(By.ID, "passwordField").send_keys(password)
+            driver.find_element(By.XPATH, "//button[@type='submit']").click()
+            time.sleep(4)
+            if "nlogin" not in driver.current_url.lower():
+                print("[Naukri] ✅ Logged in with email/password!")
+                return True
+        except Exception as e:
+            print(f"[Naukri] ⚠️ Email/password login error: {e}")
+
     ok = google_login_flow_wrapper(driver, "Naukri", "https://www.naukri.com/nlogin/login", email)
     if ok:
         return True
-
-    # Fallback: email/password
-    print("[Naukri] Trying email/password login...")
-    if password.startswith("YOUR_"):
-        print("[Naukri] ❌ Password not set!")
-        return False
-    try:
-        driver.find_element(By.ID, "usernameField").send_keys(email)
-        driver.find_element(By.ID, "passwordField").send_keys(password)
-        driver.find_element(By.XPATH, "//button[@type='submit']").click()
-        time.sleep(4)
-        print("[Naukri] ✅ Logged in!")
-        return True
-    except Exception as e:
-        print(f"[Naukri] ❌ Login failed: {e}")
-        return False
+    print("[Naukri] ❌ Login failed.")
+    return False
 
 
 def naukri_apply(driver, keywords, locations, max_jobs, applied_count,
@@ -435,10 +438,9 @@ def naukri_apply(driver, keywords, locations, max_jobs, applied_count,
                 print("[Naukri] ❌ Browser died. Stopping.")
                 return applied_count, new_urls
 
-            search_url = (
-                f"https://www.naukri.com/{keyword.lower().replace(' ', '-')}-jobs-in-india"
-                f"?jobAge=1&experience=0&jobType=internship&pageNo={page}"
-            )
+            kw_slug = keyword.lower().strip().replace(" ", "-")
+            extra = "&jobType=internship" if "intern" in keyword.lower() else ""
+            search_url = f"https://www.naukri.com/{kw_slug}-jobs-in-india?pageNo={page}{extra}"
 
             print(f"\n[Naukri] 🔍 Searching: {keyword} (page {page})")
             driver.get(search_url)
