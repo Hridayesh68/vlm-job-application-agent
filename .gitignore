@@ -1,0 +1,51 @@
+# Python
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+*$py.class
+.pytest_cache/
+.ruff_cache/
+
+# Node / Next.js
+node_modules/
+frontend/.next/
+frontend/out/
+frontend/.vercel/
+npm-debug.log*
+
+# Environment & Secrets (NEVER commit real keys or credentials)
+.env
+.env.*
+!.env.example
+backend/.env
+frontend/.env.local
+config.py
+secret.key
+*.key
+
+# Browser profiles, sessions & cookies
+chrome_profile/
+chrome_profile_*/
+storage_state/
+*.cookies.json
+
+# User data, resumes, databases & logs
+*.db
+*.sqlite
+*.sqlite3
+uploads/
+users/
+resume/
+*.pdf
+applied_jobs.json
+data/
+logs/
+*.log
+
+# OS / IDE
+.DS_Store
+.vscode/
+.idea/
+.agent/
+.claude/worktrees/
