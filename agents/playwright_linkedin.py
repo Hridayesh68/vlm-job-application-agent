@@ -209,10 +209,11 @@ def run_playwright_linkedin(config: Dict[str, Any], applied_urls: Set[str]) -> i
                 print(f"  [Playwright-LinkedIn] 🍪 Injected {len(pw_cookies)} cookies into Firefox.", flush=True)
 
             page = context.pages[0] if context.pages else context.new_page()
-            page.goto("https://www.linkedin.com/feed/", wait_until="domcontentloaded", timeout=30000)
+            feed_resp = page.goto("https://www.linkedin.com/feed/", wait_until="domcontentloaded", timeout=30000)
             time.sleep(3)
+            feed_status = feed_resp.status if feed_resp else 200
 
-            if "login" in page.url.lower() or "authwall" in page.url.lower():
+            if feed_status == 429 or "login" in page.url.lower() or "authwall" in page.url.lower():
                 context.clear_cookies()
                 page.goto("https://www.linkedin.com/login", wait_until="domcontentloaded", timeout=30000)
                 if creds.get("email") and creds.get("password"):
