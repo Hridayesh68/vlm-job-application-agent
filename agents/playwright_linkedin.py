@@ -261,11 +261,21 @@ def run_playwright_linkedin(config: Dict[str, Any], applied_urls: Set[str]) -> i
 
     profile_dir = str(Path("chrome_profile_pw_linkedin").resolve())
     with sync_playwright() as p:
-        context = p.firefox.launch_persistent_context(
-            profile_dir,
-            headless=headless,
-            viewport={"width": 1280, "height": 860},
-        )
+        try:
+            context = p.chromium.launch_persistent_context(
+                profile_dir,
+                channel="chrome",
+                headless=headless,
+                viewport={"width": 1280, "height": 860},
+                args=["--disable-blink-features=AutomationControlled"],
+            )
+        except Exception:
+            context = p.chromium.launch_persistent_context(
+                profile_dir,
+                headless=headless,
+                viewport={"width": 1280, "height": 860},
+                args=["--disable-blink-features=AutomationControlled"],
+            )
         try:
             if pw_cookies:
                 context.add_cookies(pw_cookies)
