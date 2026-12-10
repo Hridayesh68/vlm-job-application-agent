@@ -135,6 +135,7 @@ def _fill_easy_apply_modal(page, config: Dict[str, Any], job_title: str) -> bool
     phone = str(config.get("phone") or (config.get("profile") or {}).get("phone") or "")
     email = str(config.get("email") or (config.get("profile") or {}).get("email") or "")
     name = str(config.get("name") or (config.get("profile") or {}).get("full_name") or "")
+    uploaded_cv = False
 
     for step in range(8):
         time.sleep(1.5)
@@ -143,13 +144,23 @@ def _fill_easy_apply_modal(page, config: Dict[str, Any], job_title: str) -> bool
             break
         print(f"  [Playwright-LinkedIn] 📝 Easy Apply step {step + 1}/8 for '{job_title}'", flush=True)
 
-        # 1. Upload CV if file input is present
-        if resume_path and Path(resume_path).is_file():
+        # 1. Force-upload the website's uploaded CV instead of LinkedIn's old pre-selected CV
+        if not uploaded_cv and resume_path and Path(resume_path).is_file():
+            try:
+                up_btn = modal.locator("label:has-text('Upload resume'), button:has-text('Upload resume'), span:has-text('Upload resume')").first
+                if up_btn.count() > 0 and up_btn.is_visible():
+                    up_btn.click(timeout=3000)
+                    time.sleep(0.5)
+            except Exception:
+                pass
             file_inputs = modal.locator("input[type='file']")
             for i in range(file_inputs.count()):
                 try:
                     file_inputs.nth(i).set_input_files(resume_path)
-                    time.sleep(1)
+                    uploaded_cv = True
+                    print(f"  [Playwright-LinkedIn] 📄 Uploaded CV: {Path(resume_path).name}", flush=True)
+                    time.sleep(1.5)
+                    break
                 except Exception:
                     pass
 
@@ -361,13 +372,17 @@ def run_playwright_linkedin(config: Dict[str, Any], applied_urls: Set[str]) -> i
                     if applied_count >= max_jobs:
                         break
                     try:
+                        # Re-query cards on the list page and click cleanly
                         card = cards.nth(idx)
-                        card.scroll_into_view_if_needed()
-                        card.click()
+                        card.scroll_into_view_if_needed(timeout=5000)
+                        card.click(timeout=5000, force=True)
                         time.sleep(2)
 
                         job_url = applied_csv.normalize_url(page.url)
                         if not job_url or job_url in applied_urls:
+                            if "/jobs/view/" in page.url:
+                                page.go_back(wait_until="domcontentloaded", timeout=15000)
+                                time.sleep(1.5)
                             continue
                         title = "LinkedIn Role"
                         try:
@@ -381,10 +396,13 @@ def run_playwright_linkedin(config: Dict[str, Any], applied_urls: Set[str]) -> i
                             "button:has-text('Easy Apply')"
                         ).first
                         if easy_btn.count() == 0 or not easy_btn.is_visible():
+                            if "/jobs/view/" in page.url:
+                                page.go_back(wait_until="domcontentloaded", timeout=15000)
+                                time.sleep(1.5)
                             continue
 
                         print(f"🚀 [Playwright-LinkedIn] Clicking Easy Apply ({applied_count + 1}/{max_jobs}): {title}", flush=True)
-                        easy_btn.click()
+                        easy_btn.click(timeout=5000)
                         time.sleep(1.5)
                         if _fill_easy_apply_modal(page, config, title):
                             applied_urls.add(job_url)
@@ -395,8 +413,18 @@ def run_playwright_linkedin(config: Dict[str, Any], applied_urls: Set[str]) -> i
                                 report_job(config, "applied", title=title, company="LinkedIn", url=job_url)
                             except Exception:
                                 pass
+                        # Backtrack if clicking the card navigated away from the search list
+                        if "/jobs/view/" in page.url:
+                            page.go_back(wait_until="domcontentloaded", timeout=15000)
+                            time.sleep(1.5)
                     except Exception as e:
                         print(f"  [Playwright-LinkedIn] ⚠️ Card {idx} error: {e}", flush=True)
+                        try:
+                            if "/jobs/view/" in page.url:
+                                page.go_back(wait_until="domcontentloaded", timeout=15000)
+                                time.sleep(1.5)
+                        except Exception:
+                            pass
                         continue
         finally:
             context.close()
