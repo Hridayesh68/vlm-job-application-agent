@@ -483,36 +483,17 @@ def run_naukri_phase():
         return 0
 
     try:
-        driver = create_driver("_naukri")
-        print("  [Phase 4] 🔐 Logging into Naukri...")
-        if not other_platforms.naukri_login(driver, email, password):
-            print("  [Phase 4] ❌ Naukri login failed.")
-            PERFORMANCE_TRACKER.end_phase(phase_name, error="Login failed")
-            return 0
-
+        import playwright_naukri
         tracker = load_tracker()
         applied_urls = get_applied_urls(tracker)
-        applied, new_urls = other_platforms.naukri_apply(
-            driver,
-            keywords=CONFIG["keywords"],
-            locations=CONFIG["locations"],
-            max_jobs=CONFIG["max_jobs_per_day"],
-            applied_count=0,
-            resume_path=CONFIG.get("resume_path", ""),
-            config=CONFIG,
-            dry_run=CONFIG.get("dry_run", False),
-            applied_urls=applied_urls,
-        )
-        if new_urls:
-            add_applied_urls(tracker, new_urls)
-        _autofill_all_tabs(driver, "Phase 4")
+        applied = playwright_naukri.run_playwright_naukri(CONFIG, applied_urls)
+        add_applied_urls(tracker, applied_urls)
+        save_tracker(tracker)
         PERFORMANCE_TRACKER.end_phase(phase_name, jobs_applied=applied)
         print(f"  [Phase 4] ✅ Done — {applied} Naukri applications")
     except Exception as e:
         PERFORMANCE_TRACKER.end_phase(phase_name, jobs_applied=applied, error=str(e))
         traceback.print_exc()
-    finally:
-        _teardown(driver, "Phase 4")
 
     return applied
 

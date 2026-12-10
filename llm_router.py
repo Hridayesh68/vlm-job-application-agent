@@ -141,7 +141,7 @@ def _call_omniroute(prompt: str, max_tokens: int, temperature: float) -> Optiona
                 "Authorization": "Bearer " + os.environ.get("OMNIROUTE_API_KEY", ""),
             },
         )
-        with urllib.request.urlopen(req, timeout=60) as resp:
+        with urllib.request.urlopen(req, timeout=15) as resp:
             data = json.loads(resp.read().decode())
         text = (data["choices"][0]["message"].get("content") or "").strip()
         return text or None
@@ -318,7 +318,7 @@ def generate_vision(
                 "Authorization": f"Bearer {api_key}",
             },
         )
-        with urllib.request.urlopen(req, timeout=60) as resp:
+        with urllib.request.urlopen(req, timeout=15) as resp:
             data = json.loads(resp.read().decode())
         text = (data["choices"][0]["message"].get("content") or "").strip()
         return text or None

@@ -25,6 +25,7 @@ from typing import Any, Dict, List, Set
 from playwright.sync_api import sync_playwright
 
 import answer_bank
+import applied_csv
 import llm_router
 from som_vlm_fallback import SOM_INJECT_JS, SOM_CLEANUP_JS, _parse_actions
 
@@ -241,13 +242,16 @@ def _fill_easy_apply_modal(page, config: Dict[str, Any], job_title: str) -> bool
 
 
 def run_playwright_linkedin(config: Dict[str, Any], applied_urls: Set[str]) -> int:
-    """Run Phase 1 (LinkedIn Easy Apply) in Playwright Firefox."""
+    """Run Phase 1 (LinkedIn Easy Apply) in Playwright Chrome until max_jobs (default 20)."""
     cookies_json = str(config.get("linkedin_cookies") or "")
     creds = config.get("linkedin") or {}
-    max_jobs = int(config.get("max_jobs_per_day") or 10)
-    keywords = config.get("keywords") or ["Software Engineer"]
+    max_jobs = max(int(config.get("max_jobs_per_day") or 20), 20)
+    keywords = config.get("keywords") or ["AI ML Engineer", "Software Engineer", "Machine Learning Engineer"]
     headless = bool(config.get("headless", False))
     applied_count = 0
+
+    # Merge CSV dedup history so we never apply to the same job twice
+    applied_urls = {applied_csv.normalize_url(u) for u in applied_urls if u} | applied_csv.load_applied_urls()
 
     pw_cookies = _to_playwright_cookies(cookies_json)
     if not pw_cookies and not (creds.get("email") and creds.get("password")):
@@ -307,19 +311,25 @@ def run_playwright_linkedin(config: Dict[str, Any], applied_urls: Set[str]) -> i
             print(f"🚀 [Playwright-LinkedIn] Logged into LinkedIn in visible Chrome! URL: {page.url[:80]}", flush=True)
 
             import urllib.parse as _up
-            kw = str(keywords[0])
-            kw_q = _up.quote(kw, safe="")
-            candidate_urls = [
-                f"https://www.linkedin.com/jobs/search/?keywords={kw_q}&f_AL=true",
+            candidate_urls: List[str] = [
                 "https://www.linkedin.com/jobs/collections/easy-apply/",
                 "https://www.linkedin.com/jobs/collections/recommended/",
             ]
+            for kw in keywords[:4]:
+                kw_q = _up.quote(str(kw), safe="")
+                for start in (0, 25, 50):
+                    candidate_urls.append(f"https://www.linkedin.com/jobs/search/?keywords={kw_q}&f_AL=true&start={start}")
+            candidate_urls.append("https://www.linkedin.com/jobs/")
 
-            loaded = False
             for url in candidate_urls:
-                print(f"🔍 [Playwright-LinkedIn] Opening {url}", flush=True)
-                resp = page.goto(url, wait_until="domcontentloaded", timeout=30000)
-                time.sleep(5)
+                if applied_count >= max_jobs:
+                    break
+                print(f"🔍 [Playwright-LinkedIn] Opening {url} ({applied_count}/{max_jobs} applied)", flush=True)
+                try:
+                    resp = page.goto(url, wait_until="domcontentloaded", timeout=30000)
+                except Exception:
+                    continue
+                time.sleep(4)
                 status = resp.status if resp else 200
                 body_txt = ""
                 try:
@@ -327,90 +337,67 @@ def run_playwright_linkedin(config: Dict[str, Any], applied_urls: Set[str]) -> i
                 except Exception:
                     pass
                 if status == 429 or "HTTP ERROR 429" in body_txt or "isn’t working" in body_txt:
-                    print(f"  [Playwright-LinkedIn] ⚠️ HTTP {status} on {url}", flush=True)
+                    print(f"  [Playwright-LinkedIn] ⚠️ HTTP {status} on {url} — skipping to next URL", flush=True)
                     time.sleep(3)
                     continue
-                loaded = True
-                break
 
-            # Fallback to /jobs/ home feed (HTTP 200) if /jobs/search/ and /collections/ are 429 rate-limited
-            if not loaded:
-                print("🔍 [Playwright-LinkedIn] Falling back to https://www.linkedin.com/jobs/ feed...", flush=True)
-                resp = page.goto("https://www.linkedin.com/jobs/", wait_until="domcontentloaded", timeout=30000)
-                time.sleep(5)
-                status = resp.status if resp else 200
-                if status != 429:
-                    loaded = True
+                # Scroll to trigger lazy-loaded job cards
+                for _ in range(3):
+                    try:
+                        page.mouse.wheel(0, 700)
+                        time.sleep(1)
+                    except Exception:
+                        break
 
-            if not loaded:
-                print(f"  [Playwright-LinkedIn] ❌ LinkedIn HTTP 429 rate-limit persists (last URL: {page.url[:80]}).", flush=True)
-                return 0
-
-            # Scroll once to trigger lazy-loaded job cards
-            try:
-                page.mouse.wheel(0, 600)
-                time.sleep(2)
-            except Exception:
-                pass
-
-            cards = page.locator(
-                "li[data-occludable-job-id], div[data-job-id], "
-                "li.scaffold-layout__list-item, li.jobs-search-results__list-item, "
-                "div.job-card-container, a[href*='/jobs/view/']"
-            )
-            total = min(cards.count(), 25)
-            print(f"✅ [Playwright-LinkedIn] Loaded {page.url[:70]} — found {total} job cards.", flush=True)
-
-            if total == 0:
-                print("🔍 [Playwright-LinkedIn] 0 CSS cards — trying Set-of-Mark VLM to open a job...", flush=True)
-                _playwright_som_step(
-                    page,
-                    config,
-                    f"Find a job listing or 'Easy Apply' job for '{kw}' on this LinkedIn page and click it.",
-                    max_steps=2,
+                cards = page.locator(
+                    "li[data-occludable-job-id], div[data-job-id], "
+                    "li.scaffold-layout__list-item, li.jobs-search-results__list-item, "
+                    "div.job-card-container, a[href*='/jobs/view/']"
                 )
                 total = min(cards.count(), 25)
+                print(f"✅ [Playwright-LinkedIn] Loaded {page.url[:70]} — found {total} job cards.", flush=True)
 
-            for idx in range(total):
-                if applied_count >= max_jobs:
-                    break
-                try:
-                    card = cards.nth(idx)
-                    card.scroll_into_view_if_needed()
-                    card.click()
-                    time.sleep(2.5)
-
-                    job_url = page.url.split("?")[0]
-                    if job_url in applied_urls:
-                        continue
-                    title = "LinkedIn Role"
+                for idx in range(total):
+                    if applied_count >= max_jobs:
+                        break
                     try:
-                        title = page.locator("h1, h2.t-24").first.inner_text().strip()[:120]
-                    except Exception:
-                        pass
+                        card = cards.nth(idx)
+                        card.scroll_into_view_if_needed()
+                        card.click()
+                        time.sleep(2)
 
-                    easy_btn = page.locator(
-                        "button.jobs-apply-button:has-text('Easy Apply'), "
-                        "button[aria-label*='Easy Apply'], "
-                        "button:has-text('Easy Apply')"
-                    ).first
-                    if easy_btn.count() == 0 or not easy_btn.is_visible():
-                        continue
-
-                    print(f"🚀 [Playwright-LinkedIn] Clicking Easy Apply for: {title}", flush=True)
-                    easy_btn.click()
-                    time.sleep(1.5)
-                    if _fill_easy_apply_modal(page, config, title):
-                        applied_urls.add(job_url)
-                        applied_count += 1
+                        job_url = applied_csv.normalize_url(page.url)
+                        if not job_url or job_url in applied_urls:
+                            continue
+                        title = "LinkedIn Role"
                         try:
-                            from backend.services.apply_decision import report_job
-                            report_job(config, "applied", title=title, company="LinkedIn", url=job_url)
+                            title = page.locator("h1, h2.t-24").first.inner_text().strip()[:120]
                         except Exception:
                             pass
-                except Exception as e:
-                    print(f"  [Playwright-LinkedIn] ⚠️ Card {idx} error: {e}", flush=True)
-                    continue
+
+                        easy_btn = page.locator(
+                            "button.jobs-apply-button:has-text('Easy Apply'), "
+                            "button[aria-label*='Easy Apply'], "
+                            "button:has-text('Easy Apply')"
+                        ).first
+                        if easy_btn.count() == 0 or not easy_btn.is_visible():
+                            continue
+
+                        print(f"🚀 [Playwright-LinkedIn] Clicking Easy Apply ({applied_count + 1}/{max_jobs}): {title}", flush=True)
+                        easy_btn.click()
+                        time.sleep(1.5)
+                        if _fill_easy_apply_modal(page, config, title):
+                            applied_urls.add(job_url)
+                            applied_count += 1
+                            applied_csv.record_applied("linkedin", title, "LinkedIn", job_url, "applied")
+                            try:
+                                from backend.services.apply_decision import report_job
+                                report_job(config, "applied", title=title, company="LinkedIn", url=job_url)
+                            except Exception:
+                                pass
+                    except Exception as e:
+                        print(f"  [Playwright-LinkedIn] ⚠️ Card {idx} error: {e}", flush=True)
+                        continue
         finally:
             context.close()
 
