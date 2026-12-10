@@ -137,9 +137,10 @@ def _fill_easy_apply_modal(page, config: Dict[str, Any], job_title: str) -> bool
 
     for step in range(8):
         time.sleep(1.5)
-        modal = page.locator("div.jobs-easy-apply-modal, div[role='dialog']").first
+        modal = page.locator("div.jobs-easy-apply-modal, div.artdeco-modal[role='dialog'], div[role='dialog']").first
         if modal.count() == 0:
             break
+        print(f"  [Playwright-LinkedIn] 📝 Easy Apply step {step + 1}/8 for '{job_title}'", flush=True)
 
         # 1. Upload CV if file input is present
         if resume_path and Path(resume_path).is_file():
@@ -215,20 +216,14 @@ def _fill_easy_apply_modal(page, config: Dict[str, Any], job_title: str) -> bool
             continue
 
         # 5. SoM VLM fallback if modal is stuck
-        try:
-            png = page.screenshot()
-            raw = llm_router.generate_vision(
-                f"LinkedIn Easy Apply modal for '{job_title}'. What button text should we click next (Next/Review/Submit)? Reply with ONLY the button text.",
-                png,
-                max_tokens=30,
-            )
-            if raw:
-                btn = modal.locator(f"button:has-text('{raw.strip()[:40]}')").first
-                if btn.count() > 0 and btn.is_visible():
-                    btn.click()
-                    continue
-        except Exception:
-            pass
+        print("  [Playwright-LinkedIn] 🧠 Using Set-of-Mark VLM for Easy Apply step...", flush=True)
+        if _playwright_som_step(
+            page,
+            config,
+            f"Complete this LinkedIn Easy Apply step for '{job_title}': fill any empty required fields, upload resume if asked, and click Next, Review, or Submit application.",
+            max_steps=2,
+        ):
+            return True
         break
 
     # Close stuck modal
@@ -279,7 +274,7 @@ def run_playwright_linkedin(config: Dict[str, Any], applied_urls: Set[str]) -> i
         try:
             if pw_cookies:
                 context.add_cookies(pw_cookies)
-                print(f"  [Playwright-LinkedIn] 🍪 Injected {len(pw_cookies)} cookies into Firefox.", flush=True)
+                print(f"  [Playwright-LinkedIn] 🍪 Injected {len(pw_cookies)} cookies into Chrome.", flush=True)
 
             page = context.pages[0] if context.pages else context.new_page()
             feed_resp = page.goto("https://www.linkedin.com/feed/", wait_until="domcontentloaded", timeout=30000)
@@ -359,6 +354,7 @@ def run_playwright_linkedin(config: Dict[str, Any], applied_urls: Set[str]) -> i
                 pass
 
             cards = page.locator(
+                "li[data-occludable-job-id], div[data-job-id], "
                 "li.scaffold-layout__list-item, li.jobs-search-results__list-item, "
                 "div.job-card-container, a[href*='/jobs/view/']"
             )

@@ -115,6 +115,17 @@ def _generate(prompt: str, user: User) -> str:
     gemini_key, groq_key = _resolve_keys(user)
     errors = []
 
+    if os.environ.get("OMNIROUTE_API_KEY"):
+        try:
+            import llm_router
+            out = llm_router.generate(prompt, role="writer")
+            if out:
+                return out
+            if llm_router.LAST_ERROR:
+                errors.append(llm_router.LAST_ERROR)
+        except Exception as e:
+            errors.append(f"omniroute: {type(e).__name__}: {str(e)[:200]}")
+
     if gemini_key:
         try:
             return _gemini_generate(gemini_key, prompt)
@@ -127,7 +138,7 @@ def _generate(prompt: str, user: User) -> str:
         except Exception as e:
             errors.append(f"groq: {type(e).__name__}: {str(e)[:200]}")
 
-    if not gemini_key and not groq_key:
+    if not gemini_key and not groq_key and not os.environ.get("OMNIROUTE_API_KEY"):
         raise HTTPException(
             status_code=503,
             detail="AI engine not configured. Add a Gemini or Groq API key in Settings → API Keys, or set SYSTEM_GEMINI_KEY on the server.",
