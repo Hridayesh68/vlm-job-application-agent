@@ -136,16 +136,32 @@ def publish(user_id: str, event: dict):
 
 
 # ── DB helpers (sync SQLAlchemy for Celery worker) ──────────────────────────
+_SYNC_ENGINE = None
+
+
 def _sync_session():
-    from sqlalchemy import create_engine
+    global _SYNC_ENGINE
+    from sqlalchemy import create_engine, event as _sa_event
     from sqlalchemy.orm import sessionmaker
     from backend.config import settings
-    # Convert async URL to sync
-    url = settings.database_url.replace("sqlite+aiosqlite", "sqlite").replace(
-        "postgresql+asyncpg", "postgresql+psycopg2"
-    )
-    engine = create_engine(url, connect_args={"check_same_thread": False} if "sqlite" in url else {})
-    return sessionmaker(bind=engine)()
+    if _SYNC_ENGINE is None:
+        url = settings.database_url.replace("sqlite+aiosqlite", "sqlite").replace(
+            "postgresql+asyncpg", "postgresql+psycopg2"
+        )
+        is_sqlite = "sqlite" in url
+        _SYNC_ENGINE = create_engine(
+            url,
+            connect_args={"check_same_thread": False, "timeout": 30} if is_sqlite else {},
+        )
+        if is_sqlite:
+            @_sa_event.listens_for(_SYNC_ENGINE, "connect")
+            def _set_wal(dbapi_conn, _rec):
+                cur = dbapi_conn.cursor()
+                cur.execute("PRAGMA journal_mode=WAL")
+                cur.execute("PRAGMA synchronous=NORMAL")
+                cur.execute("PRAGMA busy_timeout=30000")
+                cur.close()
+    return sessionmaker(bind=_SYNC_ENGINE)()
 
 
 def _load_user_and_profile(session, user_id: str):
@@ -600,7 +616,7 @@ def _build_config(user, profile) -> dict:
         "foundit_cookies": foundit_cookies_json,
         "fit_gate_enabled": bool(prefs.get("fit_gate_enabled", False)),
 
-        "keywords": list(prefs.get("keywords") or []),
+        "keywords": list(prefs.get("keywords") or job_titles or search_keywords or []),
         "locations": list(prefs.get("locations") or []),
         "employment_types": list(prefs.get("employment_types") or []),
         "work_mode": str(prefs.get("work_mode", "Remote")),
@@ -671,7 +687,7 @@ PLATFORM_HINTS = ("linkedin", "internshala", "unstop", "naukri", "wellfound", "g
 
 PHASE_PLATFORM_MAP = {
     1: "linkedin", 2: "internshala", 3: "wellfound", 4: "naukri",
-    5: "unstop", 6: "web_search", 7: "form_fill",
+    5: "unstop", 6: "web_search", 7: "form_fill", 8: "foundit",
 }
 
 # Lines that announce which job the applier is about to work on. The "✅" success
@@ -802,7 +818,8 @@ def classify_agent_line(line: str):
         }}
     if is_error:
         return {"category": "error", "event": {"event": "error", "message": line}}
-    if "🎯 KEYWORD" in line or "LINKEDIN AGENT" in line or "Phase" in line or "🚀 APPLYING" in line:
+    if ("🎯 KEYWORD" in line or "LINKEDIN AGENT" in line or "Phase" in line
+            or "🚀 APPLYING" in line or "[Playwright-" in line):
         return {"category": "ping", "event": {"event": "ping", "message": line}}
     return None
 
@@ -929,6 +946,9 @@ def _dispatch_phase(phase: int) -> int:
     if phase == 7:
         from orchestrator import run_form_fill_phase
         return run_form_fill_phase()
+    if phase == 8:
+        from orchestrator import run_foundit_phase
+        return run_foundit_phase()
     return 0
 
 
@@ -954,9 +974,10 @@ def _get_python_executable() -> str:
     py_exe = sys.executable
     # Worker may be launched with a system python that lacks selenium etc.
     # (seen: every run failed "No module named 'selenium'"); prefer the repo venv.
-    repo_venv = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "..", ".venv", "bin", "python"))
-    if os.path.exists(repo_venv):
-        return repo_venv
+    for rel in ((".venv", "bin", "python"), ("venv", "bin", "python"), ("..", "job-autoapplier-ai-latest", "venv", "bin", "python")):
+        cand = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "..", *rel))
+        if os.path.exists(cand):
+            return cand
     if sys.prefix != sys.base_prefix:
         venv_py = os.path.join(sys.prefix, "bin", "python")
         if os.path.exists(venv_py):

@@ -414,21 +414,32 @@ async def get_run_summary(
     db: AsyncSession = Depends(get_db),
 ):
     """Compact, low-token run digest for Antigravity Agentic Control Mode.
-    Returns status, counts, and at most the last 10 error lines."""
+    Returns status, counts, recent progress, and at most the last 10 error lines."""
     from backend.models.agent_run import AgentLog
     run = await _owned_run_or_404(db, run_id, user)
     err_res = await db.execute(
         select(AgentLog).where(
             AgentLog.run_id == uuid.UUID(run_id),
-            AgentLog.event_type == "error",
+            AgentLog.event_type.in_(["error", "login_challenge"]),
         ).order_by(AgentLog.created_at.desc()).limit(10)
     )
     err_logs = list(reversed(err_res.scalars().all()))
+    info_res = await db.execute(
+        select(AgentLog).where(
+            AgentLog.run_id == uuid.UUID(run_id),
+            AgentLog.event_type.in_(["applied", "prepared", "info"]),
+        ).order_by(AgentLog.created_at.desc()).limit(8)
+    )
+    info_logs = list(reversed(info_res.scalars().all()))
     return {
         "run_id": str(run.id),
+        "platform": getattr(run, "platform", ""),
         "status": run.status.value if hasattr(run.status, "value") else str(run.status),
-        "applied_count": getattr(run, "jobs_applied", 0) or 0,
+        "applied_count": getattr(run, "applied_count", 0) or 0,
+        "prepared_count": getattr(run, "prepared_count", 0) or 0,
+        "skipped_count": getattr(run, "skipped_count", 0) or 0,
         "error_count": len(err_logs),
+        "recent_logs": [(l.message or "")[:200] for l in info_logs],
         "last_errors": [(l.message or "")[:200] for l in err_logs],
     }
 

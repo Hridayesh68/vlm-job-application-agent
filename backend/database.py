@@ -56,7 +56,7 @@ _resolved_url, _sslmode = _split_sslmode(_resolved_url)
 # SQLite needs check_same_thread=False. For asyncpg, translate libpq sslmode →
 # asyncpg's `ssl=` kwarg (managed Postgres like Neon/Supabase require SSL).
 if _resolved_url.startswith("sqlite"):
-    _connect_args = {"check_same_thread": False}
+    _connect_args = {"check_same_thread": False, "timeout": 30}
 elif _sslmode:
     logger.warning("Translated DATABASE_URL sslmode=%s → asyncpg ssl arg", _sslmode)
     _connect_args = {"ssl": False if _sslmode.lower() == "disable" else _sslmode}
@@ -69,6 +69,17 @@ engine = create_async_engine(
     pool_pre_ping=not _resolved_url.startswith("sqlite"),  # SQLite doesn't support pre-ping
     connect_args=_connect_args,
 )
+
+if _resolved_url.startswith("sqlite"):
+    from sqlalchemy import event as _sa_event
+
+    @_sa_event.listens_for(engine.sync_engine, "connect")
+    def _set_sqlite_pragma(dbapi_conn, _conn_record):
+        cur = dbapi_conn.cursor()
+        cur.execute("PRAGMA journal_mode=WAL")
+        cur.execute("PRAGMA synchronous=NORMAL")
+        cur.execute("PRAGMA busy_timeout=30000")
+        cur.close()
 AsyncSessionLocal = async_sessionmaker(engine, expire_on_commit=False, class_=AsyncSession)
 
 

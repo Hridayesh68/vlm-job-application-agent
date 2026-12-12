@@ -85,7 +85,7 @@ def _build_session_factory(repo_root: str):
     from sqlalchemy.orm import sessionmaker
     url = settings.database_url.replace("+aiosqlite", "").replace("+asyncpg", "")
     eng = create_engine(url, future=True,
-                        connect_args={"check_same_thread": False} if "sqlite" in url else {})
+                        connect_args={"check_same_thread": False, "timeout": 30} if "sqlite" in url else {})
     return sessionmaker(eng, expire_on_commit=False)
 
 
@@ -129,6 +129,8 @@ def _dispatch(phase: int) -> int:
         from orchestrator import run_web_search_phase as fn
     elif phase == 7:
         from orchestrator import run_form_fill_phase as fn
+    elif phase == 8:
+        from orchestrator import run_foundit_phase as fn
     else:
         return 0
     return fn() or 0

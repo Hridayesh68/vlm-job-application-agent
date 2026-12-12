@@ -55,17 +55,24 @@ def _req(
         if tok:
             headers["Authorization"] = f"Bearer {tok}"
     req = urllib.request.Request(url, data=data, headers=headers, method=method)
-    try:
-        with urllib.request.urlopen(req, timeout=timeout) as resp:
-            raw = resp.read().decode("utf-8")
-            return json.loads(raw) if raw else {"ok": True}
-    except urllib.error.HTTPError as e:
-        body = e.read().decode("utf-8", errors="replace")
-        print(json.dumps({"error": f"HTTP {e.code}", "detail": body[:300]}))
-        sys.exit(1)
-    except Exception as e:
-        print(json.dumps({"error": str(e)}))
-        sys.exit(1)
+    for attempt in range(4):
+        try:
+            with urllib.request.urlopen(req, timeout=timeout) as resp:
+                raw = resp.read().decode("utf-8")
+                return json.loads(raw) if raw else {"ok": True}
+        except urllib.error.HTTPError as e:
+            if e.code in (500, 502, 503, 504) and attempt < 3:
+                time.sleep(1.5 * (attempt + 1))
+                continue
+            body = e.read().decode("utf-8", errors="replace")
+            print(json.dumps({"error": f"HTTP {e.code}", "detail": body[:300]}))
+            sys.exit(1)
+        except Exception as e:
+            if attempt < 3:
+                time.sleep(1.5 * (attempt + 1))
+                continue
+            print(json.dumps({"error": str(e)}))
+            sys.exit(1)
 
 
 def _upload_file(path: str, field_name: str, file_path: str) -> Any:
@@ -157,19 +164,21 @@ def cmd_summary(args: argparse.Namespace) -> None:
     print(json.dumps(_req("GET", f"/agents/runs/{args.run_id}/summary")))
 
 
+def cmd_jobs(_args: argparse.Namespace) -> None:
+    print(json.dumps(_req("GET", "/jobs")))
+
+
 def cmd_watch(args: argparse.Namespace) -> None:
-    """Silently waits until run finishes or hits a new real error (0 Antigravity tokens while waiting)."""
-    terminal = {"completed", "failed", "stopped", "paused", "cancelled"}
+    """Silently waits until run finishes or hits a new fatal error (0 Antigravity tokens while waiting)."""
+    terminal = {"completed", "failed", "stopped", "paused", "cancelled", "limit_reached"}
     baseline_errors = 0
     while True:
         summary = _req("GET", f"/agents/runs/{args.run_id}/summary")
         status = str(summary.get("status", "")).lower()
         real_errors = [
             e for e in (summary.get("last_errors") or [])
-            if "undetected-chromedriver failed" not in e
+            if "undetected-chromedriver failed" not in e and "⚠️" not in e
         ]
-        if baseline_errors == 0 and real_errors:
-            pass
         if status in terminal or (args.stop_on_error and len(real_errors) > baseline_errors):
             print(json.dumps(summary))
             sys.exit(0 if status == "completed" and len(real_errors) == 0 else 2)
@@ -181,6 +190,7 @@ def main() -> None:
     sub = p.add_subparsers(dest="cmd", required=True)
 
     sub.add_parser("health").set_defaults(func=cmd_health)
+    sub.add_parser("jobs").set_defaults(func=cmd_jobs)
 
     sp = sub.add_parser("login")
     sp.add_argument("--email", required=True)
