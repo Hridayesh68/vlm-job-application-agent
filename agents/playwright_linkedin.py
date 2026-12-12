@@ -816,15 +816,24 @@ def run_playwright_linkedin(config: Dict[str, Any], applied_urls: Set[str]) -> i
 
             print(f"🚀 [Playwright-LinkedIn] Logged into LinkedIn! URL: {page.url[:80]}", flush=True)
 
-            loc_name = str(locations[0] if locations else "India")
+            search_locations = ["India", "Remote"]
+            aiml_keywords = list(dict.fromkeys(
+                ["AI ML Engineer", "AI Engineer", "Machine Learning Engineer", "Generative AI Engineer"] + list(keywords)
+            ))
+            search_targets = [
+                (kw, loc, start)
+                for kw in aiml_keywords[:5]
+                for loc in search_locations
+                for start in (0, 25)
+            ]
             seen_job_ids: Set[str] = set()
 
-            for kw in keywords[:4]:
+            for kw, loc_name, start in search_targets:
                 if applied_count >= max_jobs:
                     break
                 kw_q = urllib.parse.quote(str(kw), safe="")
                 loc_q = urllib.parse.quote(loc_name, safe="")
-                search_url = f"https://www.linkedin.com/jobs/search/?keywords={kw_q}&location={loc_q}&f_AL=true"
+                search_url = f"https://www.linkedin.com/jobs/search/?keywords={kw_q}&location={loc_q}&f_AL=true&start={start}"
 
                 print(f"🔍 [Playwright-LinkedIn] Searching '{kw}' in '{loc_name}' ({applied_count}/{max_jobs} applied)", flush=True)
                 try:
