@@ -22,10 +22,23 @@ import applied_csv
 import cv_match_scorer
 
 
+def _is_logged_in(page) -> bool:
+    try:
+        if "auth/login" in page.url.lower():
+            return False
+        if page.locator("a:has-text('Login'):visible, button:has-text('Login'):visible").count() > 0:
+            return False
+        if page.locator("[class*='avatar'], [class*='profile'], a[href*='/u/']").count() > 0:
+            return True
+    except Exception:
+        pass
+    return False
+
+
 def _ensure_login(page, email: str, password: str) -> bool:
     page.goto("https://unstop.com/", wait_until="domcontentloaded", timeout=30000)
     time.sleep(3)
-    if page.locator("a:has-text('Login'):visible, button:has-text('Login'):visible").count() == 0:
+    if _is_logged_in(page):
         return True
 
     page.goto("https://unstop.com/auth/login", wait_until="domcontentloaded", timeout=30000)
@@ -37,7 +50,7 @@ def _ensure_login(page, email: str, password: str) -> bool:
             page.locator("input[type='password']:visible").first.fill(password)
             page.locator("button[type='submit']:visible, button:has-text('Login'):visible").first.click()
             time.sleep(4)
-            if "auth/login" not in page.url.lower():
+            if _is_logged_in(page):
                 return True
         except Exception:
             pass
@@ -53,7 +66,7 @@ def _ensure_login(page, email: str, password: str) -> bool:
     print("  [Playwright-Unstop] 🔐 Waiting up to 90s for Google sign-in in open Chrome window...", flush=True)
     deadline = time.time() + 90
     while time.time() < deadline:
-        if "unstop.com" in page.url.lower() and "auth/login" not in page.url.lower():
+        if _is_logged_in(page):
             return True
         time.sleep(2)
     return False

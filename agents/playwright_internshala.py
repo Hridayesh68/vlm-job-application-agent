@@ -23,10 +23,22 @@ import applied_csv
 import cv_match_scorer
 
 
+def _is_logged_in(page) -> bool:
+    try:
+        if "student/dashboard" in page.url.lower():
+            return True
+        if page.locator("a[href*='/logout'], .profile_container, .user_name, a[href*='/student/dashboard']").count() > 0:
+            if page.locator("button:has-text('Login'):visible, a:has-text('Login'):visible").count() == 0:
+                return True
+    except Exception:
+        pass
+    return False
+
+
 def _ensure_login(page, email: str, password: str) -> bool:
     page.goto("https://internshala.com/student/dashboard", wait_until="domcontentloaded", timeout=30000)
     time.sleep(3)
-    if "student/dashboard" in page.url.lower() and "login" not in page.url.lower():
+    if _is_logged_in(page):
         return True
 
     page.goto("https://internshala.com/login/student", wait_until="domcontentloaded", timeout=30000)
@@ -38,7 +50,7 @@ def _ensure_login(page, email: str, password: str) -> bool:
             page.locator("#password:visible").first.fill(password)
             page.locator("#login_submit:visible, button[type='submit']:visible").first.click()
             time.sleep(4)
-            if "login" not in page.url.lower():
+            if _is_logged_in(page):
                 return True
         except Exception:
             pass
@@ -55,7 +67,7 @@ def _ensure_login(page, email: str, password: str) -> bool:
     print("  [Playwright-Internshala] 🔐 Waiting up to 90s for Google sign-in in open Chrome window...", flush=True)
     deadline = time.time() + 90
     while time.time() < deadline:
-        if "internshala.com" in page.url.lower() and "login" not in page.url.lower():
+        if _is_logged_in(page):
             return True
         time.sleep(2)
     return False
