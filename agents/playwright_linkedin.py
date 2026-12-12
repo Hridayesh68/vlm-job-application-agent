@@ -25,6 +25,7 @@ from playwright.sync_api import sync_playwright
 
 import answer_bank
 import applied_csv
+import cv_match_scorer
 import llm_router
 from som_vlm_fallback import SOM_INJECT_JS, SOM_CLEANUP_JS, _parse_actions
 
@@ -889,6 +890,18 @@ def run_playwright_linkedin(config: Dict[str, Any], applied_urls: Set[str]) -> i
                             continue
 
                         title, company = _extract_detail_title_company(page, card_info["title"], card_info["company"])
+
+                        # CV relevance gate before clicking Easy Apply
+                        jd_snippet = ""
+                        try:
+                            jd_snippet = (page.inner_text("main") or "")[:2500]
+                        except Exception:
+                            pass
+                        match = cv_match_scorer.score_job(title, jd_snippet, config)
+                        if not match.apply:
+                            print(f"  [Playwright-LinkedIn] ⏭️ Skipped ({match.score}/100): {title} — {match.reason}", flush=True)
+                            continue
+                        config["_last_fit"] = {"score": match.score, "missing": []}
 
                         # Pick the VISIBLE Easy Apply button (avoids hidden sticky duplicate)
                         easy_btn = page.locator(

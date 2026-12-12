@@ -274,35 +274,17 @@ def run_internshala_phase():
         return 0
 
     try:
-        driver = create_driver("_internshala")
-        print("  [Phase 2] 🔐 Logging into Internshala...")
-        if not internshala_applier.login(driver, email, password):
-            print("  [Phase 2] ❌ Internshala login failed.")
-            PERFORMANCE_TRACKER.end_phase(phase_name, error="Login failed")
-            return 0
-
+        import playwright_internshala
         tracker = load_tracker()
         applied_urls = get_applied_urls(tracker)
-        applied, new_urls = internshala_applier.search_and_apply(
-            driver,
-            keywords=CONFIG["keywords"],
-            locations=CONFIG["locations"],
-            max_jobs=CONFIG["max_jobs_per_day"],
-            applied_count=0,
-            config=CONFIG,
-            dry_run=CONFIG.get("dry_run", False),
-            applied_urls=applied_urls,
-        )
-        if new_urls:
-            add_applied_urls(tracker, new_urls)
-        _autofill_all_tabs(driver, "Phase 2")
+        applied = playwright_internshala.run_playwright_internshala(CONFIG, applied_urls)
+        add_applied_urls(tracker, applied_urls)
+        save_tracker(tracker)
         PERFORMANCE_TRACKER.end_phase(phase_name, jobs_applied=applied)
         print(f"  [Phase 2] ✅ Done — {applied} Internshala applications")
     except Exception as e:
         PERFORMANCE_TRACKER.end_phase(phase_name, jobs_applied=applied, error=str(e))
         traceback.print_exc()
-    finally:
-        _teardown(driver, "Phase 2")
 
     return applied
 
@@ -517,35 +499,17 @@ def run_unstop_phase():
         return 0
 
     try:
-        driver = create_driver("_unstop")
-        print("  [Phase 5] 🔐 Logging into Unstop...")
-        if not other_platforms.unstop_login(driver, email, password):
-            print("  [Phase 5] ❌ Unstop login failed.")
-            PERFORMANCE_TRACKER.end_phase(phase_name, error="Login failed")
-            return 0
-
+        import playwright_unstop
         tracker = load_tracker()
         applied_urls = get_applied_urls(tracker)
-        applied, new_urls = other_platforms.unstop_apply(
-            driver,
-            keywords=CONFIG["keywords"],
-            locations=CONFIG["locations"],
-            max_jobs=CONFIG["max_jobs_per_day"],
-            applied_count=0,
-            config=CONFIG,
-            dry_run=CONFIG.get("dry_run", False),
-            applied_urls=applied_urls,
-        )
-        if new_urls:
-            add_applied_urls(tracker, new_urls)
-        _autofill_all_tabs(driver, "Phase 5")
+        applied = playwright_unstop.run_playwright_unstop(CONFIG, applied_urls)
+        add_applied_urls(tracker, applied_urls)
+        save_tracker(tracker)
         PERFORMANCE_TRACKER.end_phase(phase_name, jobs_applied=applied)
         print(f"  [Phase 5] ✅ Done — {applied} Unstop applications")
     except Exception as e:
         PERFORMANCE_TRACKER.end_phase(phase_name, jobs_applied=applied, error=str(e))
         traceback.print_exc()
-    finally:
-        _teardown(driver, "Phase 5")
 
     return applied
 

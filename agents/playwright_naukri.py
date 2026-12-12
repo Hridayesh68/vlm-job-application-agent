@@ -25,6 +25,7 @@ from playwright.sync_api import sync_playwright
 
 import answer_bank
 import applied_csv
+import cv_match_scorer
 import llm_router
 from som_vlm_fallback import SOM_INJECT_JS, SOM_CLEANUP_JS, _parse_actions
 
@@ -292,9 +293,25 @@ def run_playwright_naukri(config: Dict[str, Any], applied_urls: Set[str]) -> int
                     for job_url, jtitle, jcomp in candidates:
                         if applied_count >= max_jobs:
                             break
+                        # Fast title pre-check before opening job page
+                        pre_match = cv_match_scorer.score_job(jtitle, "", config)
+                        if not pre_match.apply:
+                            print(f"  [Playwright-Naukri] ⏭️ Skipped ({pre_match.score}/100): {jtitle} — {pre_match.reason}", flush=True)
+                            continue
                         try:
                             page.goto(job_url, wait_until="domcontentloaded", timeout=25000)
                             time.sleep(3.0)
+
+                            jd_snippet = ""
+                            try:
+                                jd_snippet = (page.inner_text("body") or "")[:2500]
+                            except Exception:
+                                pass
+                            match = cv_match_scorer.score_job(jtitle, jd_snippet, config)
+                            if not match.apply:
+                                print(f"  [Playwright-Naukri] ⏭️ Skipped ({match.score}/100): {jtitle} — {match.reason}", flush=True)
+                                continue
+                            config["_last_fit"] = {"score": match.score, "missing": []}
 
                             if _naukri_confirmed(page):
                                 applied_urls.add(job_url)
