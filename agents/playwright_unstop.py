@@ -153,6 +153,203 @@ def _build_search_urls(keywords: List[str]) -> List[str]:
     return list(dict.fromkeys(urls))
 
 
+def _fill_unstop_location(page, city: str = "Bengaluru") -> None:
+    """Fill Unstop's #cities_input location autocomplete and select the first suggestion."""
+    try:
+        loc_inp = page.locator("input#cities_input:visible, input[name='player_location']:visible").first
+        if loc_inp.count() == 0:
+            return
+        if (loc_inp.input_value() or "").strip():
+            # Still verify no 'Please select location' validation error is shown
+            if page.locator(":text('Please select location'):visible").count() == 0:
+                return
+        loc_inp.click(timeout=3000)
+        loc_inp.fill("")
+        loc_inp.type(city, delay=40)
+        time.sleep(1.8)
+        opt = page.locator(
+            ".suggestion_list li:visible, .dropdown-menu li:visible, mat-option:visible, "
+            "[role='option']:visible, .autocomplete-suggestions div:visible, "
+            ".pac-item:visible, ul.ng-star-inserted li:visible, div[class*='location'] li:visible"
+        ).first
+        if opt.count() > 0:
+            opt.click(timeout=3000)
+            time.sleep(0.8)
+        else:
+            loc_inp.press("ArrowDown")
+            time.sleep(0.4)
+            loc_inp.press("Enter")
+            time.sleep(0.6)
+    except Exception:
+        pass
+
+
+def _accept_unstop_terms(page) -> None:
+    """Check Unstop's terms/consent checkboxes (native or Angular wrapper)."""
+    try:
+        page.evaluate(
+            """() => {
+            document.querySelectorAll('input[type="checkbox"]').forEach(cb => {
+                if (!cb.checked) {
+                    const txt = (
+                        (cb.closest('label, .checkbox, .mat-mdc-checkbox, un-checkbox, .form-group, div') || cb.parentElement)?.innerText ||
+                        cb.name || cb.id || ''
+                    ).toLowerCase();
+                    if (/agree|term|condition|privacy|confirm|consent|accept/.test(txt) || cb.required) {
+                        try { cb.click(); } catch (_) {}
+                        cb.checked = true;
+                        cb.dispatchEvent(new Event('change', { bubbles: true }));
+                    }
+                }
+            });
+            // Angular mat-checkbox / custom un-checkbox where text is inside sibling label
+            document.querySelectorAll('mat-checkbox:not(.mat-mdc-checkbox-checked), .mat-mdc-checkbox:not(.mat-mdc-checkbox-checked)').forEach(mc => {
+                const txt = (mc.innerText || '').toLowerCase();
+                if (/agree|term|condition|privacy|confirm|consent|accept/.test(txt)) {
+                    const inner = mc.querySelector('input[type="checkbox"], label, .mdc-checkbox');
+                    try { (inner || mc).click(); } catch (_) {}
+                }
+            });
+        }"""
+        )
+    except Exception:
+        pass
+
+
+def _run_unstop_registration(work_page, title: str, jd_snippet: str, config: Dict[str, Any], resume_path: str) -> bool:
+    """Walk Unstop's multi-step /competitions/<id>/register form until confirmed or stuck."""
+    city = (config.get("locations") or ["Bengaluru"])[0] if isinstance(config.get("locations"), list) and config.get("locations") else "Bengaluru"
+    chosen_cv = str(config.get("force_resume_path") or "").strip() or cv_match_scorer.select_cv_for_job(title, jd_snippet, config) or resume_path
+
+    for _step in range(6):
+        url_l = (work_page.url or "").lower()
+        body_l = ""
+        try:
+            body_l = (work_page.inner_text("body") or "").lower()
+        except Exception:
+            pass
+        if (
+            "/register/edit" in url_l
+            or any(
+                w in body_l
+                for w in (
+                    "successfully registered",
+                    "application submitted",
+                    "already registered",
+                    "you have applied",
+                    "you've applied",
+                    "you\u2019ve applied",
+                    "applied successfully",
+                    "cancel application",
+                    "update details",
+                )
+            )
+            or work_page.locator(
+                "div.register_btn:has-text('Applied'), div.register_btn:has-text('Registered'), "
+                "button:has-text('Applied'), button:has-text('Registered')"
+            ).count() > 0
+        ):
+            return True
+
+        _fill_unstop_location(work_page, city=city)
+        _accept_unstop_terms(work_page)
+
+        # Ensure Gender radio is selected if required & none selected
+        try:
+            work_page.evaluate(
+                """() => {
+                const radios = Array.from(document.querySelectorAll('input[type="radio"][name="user_gender"]'));
+                if (radios.length > 0 && !radios.some(r => r.checked)) {
+                    const male = radios.find(r => /male/i.test((r.closest('label, mat-radio-button, div')?.innerText || r.value || '')) && !/female/i.test((r.closest('label, mat-radio-button, div')?.innerText || '')));
+                    (male || radios[0]).click();
+                }
+            }"""
+            )
+        except Exception:
+            pass
+
+        if chosen_cv and os.path.isfile(chosen_cv):
+            try:
+                file_inputs = work_page.locator("input[type='file']")
+                for fi in range(min(file_inputs.count(), 2)):
+                    file_inputs.nth(fi).set_input_files(chosen_cv, timeout=5000)
+                    time.sleep(1.5)
+            except Exception:
+                pass
+
+        inputs = work_page.locator("input[type='text']:visible, textarea:visible")
+        for i in range(min(inputs.count(), 6)):
+            inp = inputs.nth(i)
+            try:
+                iid = (inp.get_attribute("id") or "").lower()
+                if iid in ("cities_input", "text_0"):
+                    continue
+                if (inp.input_value() or "").strip():
+                    continue
+                q = inp.get_attribute("placeholder") or inp.get_attribute("aria-label") or f"Question for {title}"
+                if "search" in q.lower() or "location" in q.lower():
+                    continue
+                ans = answer_bank.lookup_or_generate(q, config, job_profile=title) or "Yes"
+                inp.fill(str(ans)[:400])
+            except Exception:
+                pass
+
+        sub_btn = work_page.locator(
+            "button:has-text('Submit'):visible, button:has-text('Confirm'):visible, "
+            "button:has-text('Complete Registration'):visible, button[type='submit']:has-text('Register'):visible"
+        )
+        if sub_btn.count() > 0:
+            _safe_click(work_page, sub_btn, timeout=5000)
+            time.sleep(4.0)
+            continue
+
+        next_btn = work_page.locator("button:has-text('Next'):visible, button:has-text('Continue'):visible, button:has-text('Save'):visible")
+        if next_btn.count() > 0:
+            _safe_click(work_page, next_btn, timeout=4000)
+            time.sleep(3.0)
+            continue
+        break
+
+    # Final check + print any blocking error
+    url_after = (work_page.url or "").lower()
+    body_after = ""
+    try:
+        body_after = (work_page.inner_text("body") or "").lower()
+    except Exception:
+        pass
+    confirmed = (
+        "/register/edit" in url_after
+        or any(
+            w in body_after
+            for w in (
+                "successfully registered",
+                "application submitted",
+                "already registered",
+                "you have applied",
+                "you've applied",
+                "you\u2019ve applied",
+                "applied successfully",
+                "cancel application",
+                "update details",
+            )
+        )
+        or work_page.locator(
+            "div.register_btn:has-text('Applied'), div.register_btn:has-text('Registered'), "
+            "button:has-text('Applied'), button:has-text('Registered')"
+        ).count() > 0
+    )
+    if not confirmed:
+        try:
+            errs = work_page.evaluate(
+                """() => Array.from(document.querySelectorAll('.error, .invalid, [class*="error"], mat-error')).filter(e => e.offsetParent !== null && (e.innerText||'').trim()).map(e => e.innerText.trim()).slice(0, 4)"""
+            )
+            if errs:
+                print(f"  [Playwright-Unstop] ⚠️ Blocking form errors on '{title}': {errs}", flush=True)
+        except Exception:
+            pass
+    return confirmed
+
+
 def run_playwright_unstop(config: Dict[str, Any], applied_urls: Set[str]) -> int:
     creds = config.get("unstop") or {}
     email = str(creds.get("email") or config.get("email") or "").strip()
@@ -297,87 +494,7 @@ def run_playwright_unstop(config: Dict[str, Any], applied_urls: Set[str]) -> int
                                 pass
                             continue
 
-                        for _step in range(4):
-                            chosen_cv = cv_match_scorer.select_cv_for_job(title, jd_snippet, config) or resume_path
-                            if chosen_cv and os.path.isfile(chosen_cv):
-                                try:
-                                    file_inputs = work_page.locator("input[type='file']")
-                                    for fi in range(min(file_inputs.count(), 2)):
-                                        file_inputs.nth(fi).set_input_files(chosen_cv, timeout=5000)
-                                        time.sleep(1.5)
-                                except Exception:
-                                    pass
-
-                            inputs = work_page.locator("input[type='text']:visible, textarea:visible")
-                            for i in range(min(inputs.count(), 6)):
-                                inp = inputs.nth(i)
-                                try:
-                                    if (inp.input_value() or "").strip():
-                                        continue
-                                    q = inp.get_attribute("placeholder") or inp.get_attribute("aria-label") or f"Question for {title}"
-                                    if "search" in q.lower():
-                                        continue
-                                    ans = answer_bank.lookup_or_generate(q, config, job_profile=title) or "Yes"
-                                    inp.fill(str(ans)[:400])
-                                except Exception:
-                                    pass
-
-                            # Check mandatory terms/agreement checkboxes if unchecked
-                            try:
-                                work_page.evaluate(
-                                    """() => {
-                                    document.querySelectorAll('input[type="checkbox"]').forEach(cb => {
-                                        if (!cb.checked && /agree|term|confirm|consent/i.test((cb.parentElement?.innerText || cb.name || ''))) {
-                                            cb.click();
-                                        }
-                                    });
-                                }"""
-                                )
-                            except Exception:
-                                pass
-
-                            sub_btn = work_page.locator(
-                                "button:has-text('Submit'):visible, button:has-text('Confirm'):visible, "
-                                "button[type='submit']:has-text('Register'):visible, button:has-text('Apply'):visible"
-                            )
-                            if sub_btn.count() > 0:
-                                _safe_click(work_page, sub_btn, timeout=5000)
-                                time.sleep(3.5)
-                                break
-                            next_btn = work_page.locator("button:has-text('Next'):visible, button:has-text('Continue'):visible")
-                            if next_btn.count() > 0:
-                                _safe_click(work_page, next_btn, timeout=4000)
-                                time.sleep(2.5)
-                            else:
-                                break
-
-                        body_after = ""
-                        url_after = (work_page.url or "").lower()
-                        try:
-                            body_after = (work_page.inner_text("body") or "").lower()
-                        except Exception:
-                            pass
-                        confirmed = (
-                            "/register/edit" in url_after
-                            or any(
-                                w in body_after
-                                for w in (
-                                    "successfully registered",
-                                    "application submitted",
-                                    "already registered",
-                                    "you have applied",
-                                    "you've applied",
-                                    "you\u2019ve applied",
-                                    "applied successfully",
-                                    "cancel application",
-                                    "update details",
-                                )
-                            )
-                            or work_page.locator(
-                                "div.register_btn:has-text('Applied'), div.register_btn:has-text('Registered'), "
-                                "button:has-text('Applied'), button:has-text('Registered')"
-                            ).count() > 0
-                        )
+                        confirmed = _run_unstop_registration(work_page, title, jd_snippet, config, resume_path)
                         if work_page != page:
                             try:
                                 work_page.close()

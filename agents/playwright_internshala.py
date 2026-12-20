@@ -360,8 +360,8 @@ def run_playwright_internshala(config: Dict[str, Any], applied_urls: Set[str]) -
                         except Exception:
                             pass
 
-                        # Upload role-matched CV PDF (GameCV for Game Dev, AI/ML CV for AI roles) if an assessment file input is shown
-                        chosen_cv = cv_match_scorer.select_cv_for_job(title, jd_snippet, config) or resume_path
+                        # Upload role-matched CV PDF (or forced GameCV) if an assessment/custom-resume file input is shown
+                        chosen_cv = str(config.get("force_resume_path") or "").strip() or cv_match_scorer.select_cv_for_job(title, jd_snippet, config) or resume_path
                         if chosen_cv and os.path.isfile(chosen_cv):
                             try:
                                 file_inputs = page.locator("input[type='file']")
@@ -404,7 +404,7 @@ def run_playwright_internshala(config: Dict[str, Any], applied_urls: Set[str]) -
                             "button[type='submit']:has-text('Submit'):visible, input[type='submit'][value*='Submit']:visible"
                         )
                         if sub_btn.count() > 0 and _safe_click(page, sub_btn, timeout=5000):
-                            time.sleep(3.5)
+                            time.sleep(4.0)
                             if _internshala_submitted(page) or sub_btn.count() == 0:
                                 applied_urls.add(job_url)
                                 applied_count += 1
@@ -415,6 +415,14 @@ def run_playwright_internshala(config: Dict[str, Any], applied_urls: Set[str]) -
                                 except Exception:
                                     pass
                                 print(f"✅ [Playwright-Internshala] Applied ({applied_count}/{max_jobs}): {title} @ {company}", flush=True)
+                            else:
+                                try:
+                                    errs = page.evaluate(
+                                        """() => Array.from(document.querySelectorAll('.error, .help-block, label.error')).filter(e => e.offsetParent !== null && (e.innerText||'').trim()).map(e => e.innerText.trim()).slice(0, 3)"""
+                                    )
+                                    print(f"  [Playwright-Internshala] ⚠️ Unconfirmed submit on '{title}' (url={page.url[:60]}, errs={errs})", flush=True)
+                                except Exception:
+                                    pass
                     except Exception as e:
                         print(f"  [Playwright-Internshala] ⚠️ Job warning: {e}", flush=True)
                         continue
