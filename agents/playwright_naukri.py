@@ -246,6 +246,20 @@ def run_playwright_naukri(config: Dict[str, Any], applied_urls: Set[str]) -> int
 
             print(f"🚀 [Playwright-Naukri] Logged in! Active page: {page.title()[:70]}", flush=True)
 
+            # Sync latest active CV PDF (e.g. GameCV) to Naukri profile once per run
+            resume_path = str(config.get("resume_path") or "").strip()
+            if resume_path and os.path.isfile(resume_path):
+                try:
+                    page.goto("https://www.naukri.com/mnjuser/profile", wait_until="domcontentloaded", timeout=25000)
+                    time.sleep(3)
+                    file_inp = page.locator("input#attachCV, input[type='file'][id*='attachCV']").first
+                    if file_inp.count() > 0:
+                        file_inp.set_input_files(resume_path, timeout=8000)
+                        time.sleep(3.5)
+                        print(f"  [Playwright-Naukri] 📄 Synced active CV to Naukri profile: {os.path.basename(resume_path)}", flush=True)
+                except Exception as cv_err:
+                    print(f"  [Playwright-Naukri] ⚠️ CV sync note: {cv_err}", flush=True)
+
             for kw in keywords[:4]:
                 if applied_count >= max_jobs:
                     break

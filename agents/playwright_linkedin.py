@@ -574,7 +574,7 @@ def _dismiss_modal(page) -> None:
 
 def _fill_easy_apply_modal(page, config: Dict[str, Any], job_title: str) -> bool:
     """Walk up to 12 steps of LinkedIn's native <dialog> Easy Apply modal."""
-    resume_path = str(config.get("resume_path") or "")
+    resume_path = cv_match_scorer.select_cv_for_job(job_title, "", config) or str(config.get("resume_path") or "")
     has_resume_file = bool(resume_path and Path(resume_path).is_file())
     uploaded_cv = False
     prev_sig = ""
@@ -817,12 +817,12 @@ def run_playwright_linkedin(config: Dict[str, Any], applied_urls: Set[str]) -> i
             print(f"🚀 [Playwright-LinkedIn] Logged into LinkedIn! URL: {page.url[:80]}", flush=True)
 
             search_locations = ["India", "Remote"]
-            aiml_keywords = list(dict.fromkeys(
-                ["AI ML Engineer", "AI Engineer", "Machine Learning Engineer", "Generative AI Engineer"] + list(keywords)
+            ordered_keywords = list(dict.fromkeys(
+                list(keywords) if keywords else ["Game Developer", "Unity Developer", "Unreal Engine Developer", "Software Engineer"]
             ))
             search_targets = [
                 (kw, loc, start)
-                for kw in aiml_keywords[:5]
+                for kw in ordered_keywords[:5]
                 for loc in search_locations
                 for start in (0, 25)
             ]

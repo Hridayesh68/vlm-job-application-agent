@@ -2,18 +2,20 @@
 Playwright Chrome Unstop Auto-Applier (Google Auth + CV Match Gate + OmniRoute)
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
 - Persistent Chrome profile (`chrome_profile_pw_unstop`) keeps Google Auth active.
-- If not signed in, opens Unstop login, clicks Google Auth, and waits up to 90s
-  for one-time approval in the visible Chrome window.
-- Scores every job/internship with `cv_match_scorer.score_job()` before applying.
-- Fills registration/application fields via OmniRoute (`answer_bank`), deduplicates
-  via `data/applied_jobs.csv`, and reports via `report_job`.
+- Handles Unstop's Angular login page (both password and Google GSI button/iframe).
+- Builds targeted keyword search URLs from `config['keywords']` (e.g., Game Developer,
+  Unity, Unreal Engine, 3D, Software Engineer).
+- Uploads active CV PDF (`config['resume_path']`) when file inputs appear, fills
+  registration/application fields via OmniRoute (`answer_bank`), verifies submission,
+  deduplicates via `data/applied_jobs.csv`, and reports via `report_job`.
 """
 from __future__ import annotations
 
 import os
 import time
+import urllib.parse
 from pathlib import Path
-from typing import Any, Dict, Set
+from typing import Any, Dict, List, Set
 
 from playwright.sync_api import sync_playwright
 
@@ -24,52 +26,131 @@ import cv_match_scorer
 
 def _is_logged_in(page) -> bool:
     try:
-        if "auth/login" in page.url.lower():
+        url_l = (page.url or "").lower()
+        if "auth/login" in url_l or "accounts.google.com" in url_l:
             return False
-        if page.locator("a:has-text('Login'):visible, button:has-text('Login'):visible").count() > 0:
+        has_token = page.evaluate(
+            """() => {
+            try {
+                for (let i = 0; i < localStorage.length; i++) {
+                    const k = (localStorage.key(i) || '').toLowerCase();
+                    if ((k.includes('token') || k.includes('user') || k.includes('auth')) &&
+                        (localStorage.getItem(localStorage.key(i)) || '').length > 20) {
+                        return true;
+                    }
+                }
+            } catch (_) {}
+            return false;
+        }"""
+        )
+        login_visible = page.locator(
+            "a:has-text('Login'):visible, button:has-text('Login'):visible, div.login_btn:visible"
+        ).count() > 0
+        if login_visible:
             return False
-        if page.locator("[class*='avatar'], [class*='profile'], a[href*='/u/']").count() > 0:
+        if has_token or page.locator("img[alt*='profile' i], [class*='user-avatar'], a[href*='/u/']").count() > 0:
             return True
     except Exception:
         pass
     return False
 
 
-def _ensure_login(page, email: str, password: str) -> bool:
-    page.goto("https://unstop.com/", wait_until="domcontentloaded", timeout=30000)
+def _safe_click(page, locator, timeout: int = 5000) -> bool:
+    try:
+        if locator.count() == 0:
+            return False
+        target = locator.first
+        try:
+            target.scroll_into_view_if_needed(timeout=2500)
+        except Exception:
+            pass
+        try:
+            target.click(timeout=timeout)
+            return True
+        except Exception:
+            target.evaluate("el => el.click()")
+            return True
+    except Exception:
+        return False
+
+
+def _ensure_login(page, email: str, password: str, wait_seconds: int = 90) -> bool:
+    page.goto("https://unstop.com/", wait_until="load", timeout=30000)
     time.sleep(3)
     if _is_logged_in(page):
         return True
 
-    page.goto("https://unstop.com/auth/login", wait_until="domcontentloaded", timeout=30000)
+    page.goto("https://unstop.com/auth/login", wait_until="load", timeout=30000)
     time.sleep(3)
 
     if email and password and password != "GOOGLE_AUTH_ONLY" and not password.startswith("YOUR_"):
         try:
-            page.locator("input[type='email']:visible, input[name='email']:visible").first.fill(email)
-            page.locator("input[type='password']:visible").first.fill(password)
-            page.locator("button[type='submit']:visible, button:has-text('Login'):visible").first.click()
-            time.sleep(4)
+            # Target input[type='email'] strictly (Unstop wraps it in <un-input id='email'>)
+            em_inp = page.locator("input[type='email']:visible, input[name='email']:visible").first
+            em_inp.click()
+            em_inp.fill(email)
+            time.sleep(1.0)
+            # Switch from Unstop's default 'Send OTP' mode to 'Login with Password'
+            pw_toggle = page.locator(
+                "button.gtm_otp_login_with_password_btn:visible, button:has-text('Login with Password'):visible"
+            )
+            if pw_toggle.count() > 0:
+                _safe_click(page, pw_toggle, timeout=4000)
+                time.sleep(1.8)
+            pw_inp = page.locator("input[type='password']:visible").first
+            pw_inp.click()
+            pw_inp.fill(password)
+            time.sleep(0.8)
+            _safe_click(page, page.locator("button[type='submit']:visible, button:has-text('Login'):visible"))
+            time.sleep(5)
+            page.goto("https://unstop.com/", wait_until="domcontentloaded", timeout=25000)
+            time.sleep(2.5)
             if _is_logged_in(page):
                 return True
         except Exception:
             pass
 
+    # Click Google sign-in button or Google GSI iframe
     try:
-        g_btn = page.locator("button:has-text('Google'):visible, a:has-text('Google'):visible").first
+        g_btn = page.locator(
+            "button:has-text('Google'):visible, a:has-text('Google'):visible, "
+            "div[class*='google']:has-text('Google'):visible"
+        )
         if g_btn.count() > 0:
-            g_btn.click(timeout=5000)
+            _safe_click(page, g_btn, timeout=5000)
             time.sleep(3)
+        else:
+            gsi_frame = page.frame_locator("iframe[src*='accounts.google.com/gsi/button']").first
+            gsi_btn = gsi_frame.locator("[role='button']")
+            if gsi_btn.count() > 0:
+                gsi_btn.first.click(timeout=5000)
+                time.sleep(3)
     except Exception:
         pass
 
-    print("  [Playwright-Unstop] 🔐 Waiting up to 90s for Google sign-in in open Chrome window...", flush=True)
-    deadline = time.time() + 90
+    print(
+        f"  [Playwright-Unstop] 🔐 Not signed in yet — waiting up to {wait_seconds}s for Google/Unstop sign-in in the open Chrome window...",
+        flush=True,
+    )
+    deadline = time.time() + wait_seconds
     while time.time() < deadline:
-        if _is_logged_in(page):
-            return True
+        for pg in page.context.pages:
+            if _is_logged_in(pg):
+                return True
         time.sleep(2)
     return False
+
+
+def _build_search_urls(keywords: List[str]) -> List[str]:
+    urls: List[str] = [
+        "https://unstop.com/internships",
+        "https://unstop.com/jobs",
+    ]
+    for kw in (keywords or ["Game Developer", "Unity Developer", "Software Engineer"])[:3]:
+        q = urllib.parse.quote(str(kw))
+        urls.append(f"https://unstop.com/internships?oppstatus=open&searchTerm={q}")
+        urls.append(f"https://unstop.com/jobs?oppstatus=open&searchTerm={q}")
+    return list(dict.fromkeys(urls))
 
 
 def run_playwright_unstop(config: Dict[str, Any], applied_urls: Set[str]) -> int:
@@ -77,7 +158,10 @@ def run_playwright_unstop(config: Dict[str, Any], applied_urls: Set[str]) -> int
     email = str(creds.get("email") or config.get("email") or "").strip()
     password = str(creds.get("password") or "").strip()
     max_jobs = max(int(config.get("max_jobs_per_day") or 20), 5)
+    keywords = list(config.get("keywords") or ["Game Developer", "Unity Developer", "Unreal Engine", "Software Engineer"])
     headless = bool(config.get("headless", False))
+    resume_path = str(config.get("resume_path") or "").strip()
+    login_wait = int(config.get("login_wait_seconds") or 90)
     applied_urls = {applied_csv.normalize_url(u) for u in applied_urls if u} | applied_csv.load_applied_urls()
     applied_count = 0
 
@@ -101,35 +185,48 @@ def run_playwright_unstop(config: Dict[str, Any], applied_urls: Set[str]) -> int
 
         try:
             page = context.pages[0] if context.pages else context.new_page()
-            if not _ensure_login(page, email, password):
-                print("  [Playwright-Unstop] ❌ Login not completed within 90s.", flush=True)
+            if not _ensure_login(page, email, password, wait_seconds=login_wait):
+                print("  [Playwright-Unstop] ❌ Login not completed — sign into Unstop once in the Chrome window.", flush=True)
                 return 0
 
             print(f"🚀 [Playwright-Unstop] Logged in! Active URL: {page.url[:80]}", flush=True)
-
-            search_urls = [
-                "https://unstop.com/jobs?oppstatus=open&domain=2",
-                "https://unstop.com/internships?oppstatus=open&domain=2",
-            ]
+            search_urls = _build_search_urls(keywords)
 
             for s_url in search_urls:
                 if applied_count >= max_jobs:
                     break
                 print(f"🔍 [Playwright-Unstop] Searching {s_url} ({applied_count}/{max_jobs})", flush=True)
                 try:
-                    page.goto(s_url, wait_until="domcontentloaded", timeout=30000)
-                    time.sleep(4)
+                    page.goto(s_url, wait_until="load", timeout=30000)
+                    time.sleep(4.5)
+                    # Scroll Unstop's opportunity list container to load additional cards
+                    page.evaluate(
+                        """() => {
+                        const sc = document.querySelector('.left_sect, .opp_list, [class*="listing_container"]') || window;
+                        if (sc === window) window.scrollBy(0, 1400);
+                        else sc.scrollTop += 1400;
+                    }"""
+                    )
+                    time.sleep(1.5)
                 except Exception:
                     continue
 
                 entries = page.evaluate(
                     """() => {
                     const out = [];
-                    document.querySelectorAll('a[href*="/jobs/"], a[href*="/internships/"]').forEach(a => {
+                    document.querySelectorAll('a.item[class*="opp_"], a[href*="/internships/"], a[href*="/jobs/"]').forEach(a => {
+                        if (a.classList.contains('trending_card')) return;
                         const href = a.href || a.getAttribute('href') || '';
-                        const title = (a.innerText || '').trim().split('\\n')[0];
-                        if (href && title && title.length > 3 && !href.endsWith('/jobs') && !href.endsWith('/internships')) {
-                            out.push({href, title});
+                        if (!href || (!href.includes('/internships/') && !href.includes('/jobs/'))) return;
+                        if (href.includes('free-resume-review')) return;
+                        const h = a.querySelector('h2, h3, .title, strong');
+                        const title = ((h ? h.innerText : a.innerText) || '').trim().split('\\n')[0];
+                        if (href && title && title.length > 3 &&
+                            !href.endsWith('/jobs') && !href.endsWith('/internships') &&
+                            !/\\?(oppstatus|searchTerm)/.test(href)) {
+                            const lines = (a.innerText || '').split('\\n').map(s => s.trim()).filter(Boolean);
+                            const company = lines.length > 1 ? lines[1] : 'Unstop';
+                            out.push({href, title, company});
                         }
                     });
                     return out;
@@ -146,14 +243,25 @@ def run_playwright_unstop(config: Dict[str, Any], applied_urls: Set[str]) -> int
                     seen.add(job_url)
 
                     title = item["title"][:120]
+                    company = (item.get("company") or "Unstop")[:100]
                     pre_match = cv_match_scorer.score_job(title, "", config)
                     if not pre_match.apply:
                         print(f"  [Playwright-Unstop] ⏭️ Skipped ({pre_match.score}/100): {title} — {pre_match.reason}", flush=True)
                         continue
 
                     try:
-                        page.goto(job_url, wait_until="domcontentloaded", timeout=25000)
-                        time.sleep(3)
+                        page.goto(job_url, wait_until="load", timeout=30000)
+                        time.sleep(3.5)
+                        if page.locator(
+                            "div.register_btn:has-text('Applied'):visible, div.register_btn:has-text('Registered'):visible, "
+                            "button:has-text('Applied'):visible, button:has-text('Registered'):visible"
+                        ).count() > 0:
+                            if job_url not in applied_urls:
+                                applied_urls.add(job_url)
+                                applied_csv.record_applied("unstop", title, company, job_url, "applied")
+                                print(f"  [Playwright-Unstop] 📌 Synced already-applied Unstop listing: {title} @ {company}", flush=True)
+                            continue
+
                         jd_snippet = (page.inner_text("body") or "")[:2500]
                         match = cv_match_scorer.score_job(title, jd_snippet, config)
                         if not match.apply:
@@ -161,42 +269,130 @@ def run_playwright_unstop(config: Dict[str, Any], applied_urls: Set[str]) -> int
                             continue
                         config["_last_fit"] = {"score": match.score, "missing": []}
 
-                        apply_btn = page.locator("button:has-text('Apply'):visible, button:has-text('Register'):visible, a:has-text('Apply'):visible").first
+                        apply_btn = page.locator(
+                            "div.register_btn:visible, button.register_btn:visible, a.register_btn:visible, "
+                            "button:has-text('Quick Apply'):visible, a:has-text('Quick Apply'):visible"
+                        )
                         if apply_btn.count() == 0:
+                            continue
+                        btn_label = (apply_btn.first.inner_text() or "").strip().lower()
+                        if any(x in btn_label for x in ("applied", "registered", "closed", "expired")):
+                            applied_urls.add(job_url)
                             continue
                         if os.environ.get("JOBAGENT_DRY_RUN") == "1" or config.get("dry_run"):
                             continue
 
-                        print(f"🚀 [Playwright-Unstop] APPLYING ({applied_count + 1}/{max_jobs}): {title}", flush=True)
-                        apply_btn.click(timeout=5000)
-                        time.sleep(2.5)
+                        print(f"🚀 [Playwright-Unstop] APPLYING ({applied_count + 1}/{max_jobs}): {title} @ {company}", flush=True)
+                        before_pages = len(context.pages)
+                        if not _safe_click(page, apply_btn, timeout=5000):
+                            continue
+                        time.sleep(4.5)
 
-                        # Fill any visible textareas / inputs via OmniRoute
-                        inputs = page.locator("input[type='text']:visible, textarea:visible")
-                        for i in range(min(inputs.count(), 5)):
-                            inp = inputs.nth(i)
+                        work_page = context.pages[-1] if len(context.pages) > before_pages else page
+                        if work_page != page and "unstop.com" not in (work_page.url or "").lower():
+                            # External ATS tab opened — close and move on
                             try:
-                                if (inp.input_value() or "").strip():
-                                    continue
-                                q = inp.get_attribute("placeholder") or inp.get_attribute("aria-label") or f"Question for {title}"
-                                ans = answer_bank.lookup_or_generate(q, config, job_profile=title) or "Yes"
-                                inp.fill(str(ans)[:400])
+                                work_page.close()
+                            except Exception:
+                                pass
+                            continue
+
+                        for _step in range(4):
+                            chosen_cv = cv_match_scorer.select_cv_for_job(title, jd_snippet, config) or resume_path
+                            if chosen_cv and os.path.isfile(chosen_cv):
+                                try:
+                                    file_inputs = work_page.locator("input[type='file']")
+                                    for fi in range(min(file_inputs.count(), 2)):
+                                        file_inputs.nth(fi).set_input_files(chosen_cv, timeout=5000)
+                                        time.sleep(1.5)
+                                except Exception:
+                                    pass
+
+                            inputs = work_page.locator("input[type='text']:visible, textarea:visible")
+                            for i in range(min(inputs.count(), 6)):
+                                inp = inputs.nth(i)
+                                try:
+                                    if (inp.input_value() or "").strip():
+                                        continue
+                                    q = inp.get_attribute("placeholder") or inp.get_attribute("aria-label") or f"Question for {title}"
+                                    if "search" in q.lower():
+                                        continue
+                                    ans = answer_bank.lookup_or_generate(q, config, job_profile=title) or "Yes"
+                                    inp.fill(str(ans)[:400])
+                                except Exception:
+                                    pass
+
+                            # Check mandatory terms/agreement checkboxes if unchecked
+                            try:
+                                work_page.evaluate(
+                                    """() => {
+                                    document.querySelectorAll('input[type="checkbox"]').forEach(cb => {
+                                        if (!cb.checked && /agree|term|confirm|consent/i.test((cb.parentElement?.innerText || cb.name || ''))) {
+                                            cb.click();
+                                        }
+                                    });
+                                }"""
+                                )
                             except Exception:
                                 pass
 
-                        sub_btn = page.locator("button:has-text('Submit'):visible, button:has-text('Confirm'):visible").first
-                        if sub_btn.count() > 0:
-                            sub_btn.click(timeout=5000)
-                            time.sleep(2.5)
+                            sub_btn = work_page.locator(
+                                "button:has-text('Submit'):visible, button:has-text('Confirm'):visible, "
+                                "button[type='submit']:has-text('Register'):visible, button:has-text('Apply'):visible"
+                            )
+                            if sub_btn.count() > 0:
+                                _safe_click(work_page, sub_btn, timeout=5000)
+                                time.sleep(3.5)
+                                break
+                            next_btn = work_page.locator("button:has-text('Next'):visible, button:has-text('Continue'):visible")
+                            if next_btn.count() > 0:
+                                _safe_click(work_page, next_btn, timeout=4000)
+                                time.sleep(2.5)
+                            else:
+                                break
+
+                        body_after = ""
+                        url_after = (work_page.url or "").lower()
+                        try:
+                            body_after = (work_page.inner_text("body") or "").lower()
+                        except Exception:
+                            pass
+                        confirmed = (
+                            "/register/edit" in url_after
+                            or any(
+                                w in body_after
+                                for w in (
+                                    "successfully registered",
+                                    "application submitted",
+                                    "already registered",
+                                    "you have applied",
+                                    "you've applied",
+                                    "you\u2019ve applied",
+                                    "applied successfully",
+                                    "cancel application",
+                                    "update details",
+                                )
+                            )
+                            or work_page.locator(
+                                "div.register_btn:has-text('Applied'), div.register_btn:has-text('Registered'), "
+                                "button:has-text('Applied'), button:has-text('Registered')"
+                            ).count() > 0
+                        )
+                        if work_page != page:
+                            try:
+                                work_page.close()
+                            except Exception:
+                                pass
+                        if confirmed:
                             applied_urls.add(job_url)
                             applied_count += 1
-                            applied_csv.record_applied("unstop", title, "Unstop", job_url, "applied")
+                            applied_csv.record_applied("unstop", title, company, job_url, "applied")
                             try:
                                 from backend.services.apply_decision import report_job
-                                report_job(config, "applied", title=title, company="Unstop", url=job_url)
+                                report_job(config, "applied", title=title, company=company, url=job_url)
                             except Exception:
                                 pass
-                            print(f"✅ [Playwright-Unstop] Applied ({applied_count}/{max_jobs}): {title}", flush=True)
+                            print(f"✅ [Playwright-Unstop] Applied ({applied_count}/{max_jobs}): {title} @ {company}", flush=True)
                     except Exception as e:
                         print(f"  [Playwright-Unstop] ⚠️ Job warning: {e}", flush=True)
                         continue

@@ -266,11 +266,10 @@ def run_internshala_phase():
     applied = 0
 
     creds = CONFIG.get("internshala", {}) or {}
-    email = creds.get("email", "")
     password = creds.get("password", "")
-    if not email or not password or password.startswith("YOUR_"):
-        print("  [Phase 2] ❌ Internshala credentials not set — skipping.")
-        PERFORMANCE_TRACKER.end_phase(phase_name, error="No credentials")
+    if password and password.startswith("YOUR_"):
+        print("  [Phase 2] ❌ Internshala placeholder credentials — skipping.")
+        PERFORMANCE_TRACKER.end_phase(phase_name, error="Placeholder credentials")
         return 0
 
     try:
@@ -491,11 +490,10 @@ def run_unstop_phase():
     applied = 0
 
     creds = CONFIG.get("unstop", {}) or {}
-    email = creds.get("email", "")
     password = creds.get("password", "")
-    if not email or not password or password.startswith("YOUR_"):
-        print("  [Phase 5] ❌ Unstop credentials not set — skipping.")
-        PERFORMANCE_TRACKER.end_phase(phase_name, error="No credentials")
+    if password and password.startswith("YOUR_"):
+        print("  [Phase 5] ❌ Unstop placeholder credentials — skipping.")
+        PERFORMANCE_TRACKER.end_phase(phase_name, error="Placeholder credentials")
         return 0
 
     try:

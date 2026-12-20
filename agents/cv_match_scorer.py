@@ -7,6 +7,7 @@ Sales, MIS Executive, or Senior 5–8+ yr roles) are automatically skipped.
 """
 from __future__ import annotations
 
+import os
 import re
 from dataclasses import dataclass
 from typing import Any, Dict, List
@@ -31,10 +32,13 @@ SENIOR_REJECT_PATTERNS = (
 )
 
 CORE_TECH_TITLE_TERMS = (
-    "software", "ai", "ml", "machine learning", "deep learning", "data scien",
-    "genai", "gen ai", "agentic", "llm", "nlp", "computer vision",
+    "game", "unity", "unreal", "3d", "gameplay", "game design", "level design",
+    "level designer", "game artist", "technical artist", "graphics", "shader",
+    "vfx", "animation", "animator", "xr", "vr", "ar", "metaverse", "blender", "c#", "c++",
+    "software", "software development", "ai", "ml", "machine learning", "deep learning",
+    "data scien", "genai", "gen ai", "agentic", "llm", "nlp", "computer vision",
     "python", "full stack", "fullstack", "backend", "frontend", "web developer",
-    "sde", "developer", "engineer", "fastapi", "react", "node",
+    "web development", "sde", "developer", "engineer", "programmer", "fastapi", "react", "node",
 )
 
 ENTRY_TERMS = ("intern", "fresher", "trainee", "graduate", "junior", "entry", "0 to 1", "0-1", "0-2", "0 to 2")
@@ -96,11 +100,17 @@ def score_job(
         if re.search(r"\bsenior\b|\bsr\.?\b|\blead\b", title_l) and not any(t in title_l for t in ("intern", "junior")):
             return MatchResult(25, False, "Senior/Lead title blocked for entry/fresher CV", [])
 
-    # 3. Title relevance (0..55 pts)
+    # 3. Title relevance (0..55 pts) — use word boundaries so 'ai'/'ar' never match 'fundraising'/'charitable'
     score = 0
     target_titles = [str(t).lower() for t in (config.get("keywords") or [])]
-    title_hits = [t for t in CORE_TECH_TITLE_TERMS if t in title_l]
-    target_hits = [t for t in target_titles if t and t in title_l]
+    title_hits = [
+        t for t in CORE_TECH_TITLE_TERMS
+        if re.search(r"(?:^|(?<!\w))" + re.escape(t) + r"(?:(?!\w)|$)", title_l)
+    ]
+    target_hits = [
+        t for t in target_titles
+        if t and re.search(r"(?:^|(?<!\w))" + re.escape(t) + r"(?:(?!\w)|$)", title_l)
+    ]
 
     if target_hits:
         score += 55
@@ -113,7 +123,10 @@ def score_job(
 
     # 4. CV skill overlap (0..35 pts)
     cv_skills = _extract_cv_skills(config)
-    matched = [s for s in cv_skills if len(s) >= 2 and re.search(r"\b" + re.escape(s) + r"\b", combined)]
+    matched = [
+        s for s in cv_skills
+        if len(s) >= 2 and re.search(r"(?:^|(?<!\w))" + re.escape(s) + r"(?:(?!\w)|$)", combined)
+    ]
     # Deduplicate preserving order
     matched = list(dict.fromkeys(matched))
     if matched:
@@ -136,3 +149,31 @@ def score_job(
         else f"Score {score}/100 below threshold {threshold}"
     )
     return MatchResult(score, ok, reason, matched[:8])
+
+
+GAME_ROLE_PATTERN = re.compile(
+    r"\b(game|unity|unreal|3d|gameplay|blender|shader|vfx|animator|animation|xr|vr|ar|godot|level\s+design)\b",
+    re.IGNORECASE,
+)
+AI_ROLE_PATTERN = re.compile(
+    r"\b(ai|ml|machine\s+learning|deep\s+learning|data\s+scien|data\s+engineer|genai|gen\s+ai|agentic|llm|nlp|computer\s+vision)\b",
+    re.IGNORECASE,
+)
+
+
+def select_cv_for_job(title: str, jd_text: str, config: Dict[str, Any]) -> str:
+    """Choose GameCV for Game/Unity/Unreal/3D roles and AI/ML CV (if available) for AI/ML/Data roles."""
+    default_cv = str((config or {}).get("resume_path") or "").strip()
+    if not default_cv:
+        return ""
+    base_dir = os.path.dirname(default_cv) if os.path.isfile(default_cv) else ""
+    game_cv = os.path.join(base_dir, "Hridayesh_Debsarma_Game_CV.pdf") if base_dir else ""
+    aiml_cv = os.path.join(base_dir, "Hridayesh_Debsarma_AIML_CV_backup.pdf") if base_dir else ""
+
+    title_s = title or ""
+    if GAME_ROLE_PATTERN.search(title_s) and game_cv and os.path.isfile(game_cv):
+        return game_cv
+    if AI_ROLE_PATTERN.search(title_s) and not GAME_ROLE_PATTERN.search(title_s) and aiml_cv and os.path.isfile(aiml_cv):
+        return aiml_cv
+    return default_cv
+
