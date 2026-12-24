@@ -600,25 +600,81 @@ def _fill_easy_apply_modal(page, config: Dict[str, Any], job_title: str) -> bool
 
         print(f"  [Playwright-LinkedIn] 📝 Step {step + 1}/12 ({state.get('progress', '')}) for '{job_title}'", flush=True)
 
-        # 1. Force-upload user's website CV whenever Resume step or file input appears
+        # 1. Select matching already-uploaded LinkedIn CV (e.g. Game_CV vs AIML_CV), or upload if missing
         if not uploaded_cv and has_resume_file and (state.get("fileInputsCount", 0) > 0 or state.get("hasResumeText")):
+            target_name = Path(resume_path).name.lower()
+            cv_track = str(config.get("cv_track") or "").strip().lower()
+            match_tokens = [target_name, target_name.replace(".pdf", "")]
+            if cv_track == "game":
+                match_tokens.extend(["game_cv", "game cv", "game"])
+            elif cv_track == "aiml":
+                match_tokens.extend(["aiml_cv", "aiml", "ai_ml", "ai/ml"])
             try:
-                up_btn = modal.locator("label:has-text('Upload resume'), button:has-text('Upload resume'), span:has-text('Upload resume')").first
-                if up_btn.count() > 0 and up_btn.is_visible() and modal.locator("input[type='file']").count() == 0:
-                    up_btn.click(timeout=2500)
+                more_btn = modal.locator("button:has-text('Show more resumes'), button:has-text('more resume')").first
+                if more_btn.count() > 0 and more_btn.is_visible():
+                    more_btn.click(timeout=2000)
                     time.sleep(0.6)
             except Exception:
                 pass
-            file_inputs = modal.locator("input[type='file']")
-            for i in range(file_inputs.count()):
+            selected_existing = False
+            try:
+                selected_existing = bool(
+                    modal.evaluate(
+                        """(el, tokens) => {
+                        const cards = Array.from(el.querySelectorAll(
+                            '[class*="resume"], [data-test-resume-card], li, div.jobs-document-upload-redesign-card__container'
+                        ));
+                        for (const card of cards) {
+                            const txt = (card.innerText || '').toLowerCase();
+                            if (!txt.includes('.pdf')) continue;
+                            if (!tokens.some(t => t && txt.includes(t))) continue;
+                            const btn = card.querySelector('button[aria-label*="Select" i], button[aria-label*="Choose" i], button');
+                            if (btn) {
+                                const btxt = (btn.innerText || btn.getAttribute('aria-label') || '').toLowerCase();
+                                if (btxt.includes('selected') || btn.getAttribute('aria-pressed') === 'true') {
+                                    return true;
+                                }
+                                if (btxt.includes('select') || btxt.includes('choose')) {
+                                    btn.click();
+                                    return true;
+                                }
+                            }
+                            const radio = card.querySelector('input[type="radio"]');
+                            if (radio) {
+                                radio.click();
+                                return true;
+                            }
+                        }
+                        return false;
+                    }""",
+                        match_tokens,
+                    )
+                )
+            except Exception:
+                selected_existing = False
+
+            if selected_existing:
+                uploaded_cv = True
+                print(f"  [Playwright-LinkedIn] ✅ Selected existing LinkedIn CV matching '{Path(resume_path).name}'", flush=True)
+                time.sleep(1.0)
+            else:
                 try:
-                    file_inputs.nth(i).set_input_files(resume_path)
-                    uploaded_cv = True
-                    print(f"  [Playwright-LinkedIn] 📄 Uploaded website CV: {Path(resume_path).name}", flush=True)
-                    time.sleep(2.0)
-                    break
-                except Exception as e:
-                    print(f"  [Playwright-LinkedIn] ⚠️ CV upload attempt warning: {e}", flush=True)
+                    up_btn = modal.locator("label:has-text('Upload resume'), button:has-text('Upload resume'), span:has-text('Upload resume')").first
+                    if up_btn.count() > 0 and up_btn.is_visible() and modal.locator("input[type='file']").count() == 0:
+                        up_btn.click(timeout=2500)
+                        time.sleep(0.6)
+                except Exception:
+                    pass
+                file_inputs = modal.locator("input[type='file']")
+                for i in range(file_inputs.count()):
+                    try:
+                        file_inputs.nth(i).set_input_files(resume_path)
+                        uploaded_cv = True
+                        print(f"  [Playwright-LinkedIn] 📄 Uploaded website CV: {Path(resume_path).name}", flush=True)
+                        time.sleep(2.0)
+                        break
+                    except Exception as e:
+                        print(f"  [Playwright-LinkedIn] ⚠️ CV upload attempt warning: {e}", flush=True)
 
         # 2. Fill text/tel/email/number/location inputs, selects, radios, checkboxes
         for tf in state.get("textInputs", []):
