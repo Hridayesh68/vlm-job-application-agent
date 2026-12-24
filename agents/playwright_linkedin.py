@@ -600,15 +600,18 @@ def _fill_easy_apply_modal(page, config: Dict[str, Any], job_title: str) -> bool
 
         print(f"  [Playwright-LinkedIn] 📝 Step {step + 1}/12 ({state.get('progress', '')}) for '{job_title}'", flush=True)
 
-        # 1. Select matching already-uploaded LinkedIn CV (e.g. Game_CV vs AIML_CV), or upload if missing
+        # 1. Select exact matching uploaded LinkedIn CV radio (Game_CV vs AIML_CV vs Fullstack_CV), or upload if missing
         if not uploaded_cv and has_resume_file and (state.get("fileInputsCount", 0) > 0 or state.get("hasResumeText")):
             target_name = Path(resume_path).name.lower()
             cv_track = str(config.get("cv_track") or "").strip().lower()
             match_tokens = [target_name, target_name.replace(".pdf", "")]
             if cv_track == "game":
-                match_tokens.extend(["game_cv", "game cv", "game"])
+                match_tokens = ["hridayesh_debsarma_game_cv.pdf", "game_cv", "game cv", "game"] + match_tokens
             elif cv_track == "aiml":
-                match_tokens.extend(["aiml_cv", "aiml", "ai_ml", "ai/ml"])
+                match_tokens = ["hridayesh_debsarma_aiml_cv.pdf", "aiml_cv", "aiml", "ai_ml"] + match_tokens
+            elif cv_track == "fullstack":
+                match_tokens = ["hridayesh_debsarma_fullstack_cv.pdf", "fullstack_cv", "fullstack"] + match_tokens
+
             try:
                 more_btn = modal.locator("button:has-text('Show more resumes'), button:has-text('more resume')").first
                 if more_btn.count() > 0 and more_btn.is_visible():
@@ -616,47 +619,44 @@ def _fill_easy_apply_modal(page, config: Dict[str, Any], job_title: str) -> bool
                     time.sleep(0.6)
             except Exception:
                 pass
-            selected_existing = False
+
+            selected_label = ""
             try:
-                selected_existing = bool(
+                selected_label = str(
                     modal.evaluate(
                         """(el, tokens) => {
-                        const cards = Array.from(el.querySelectorAll(
-                            '[class*="resume"], [data-test-resume-card], li, div.jobs-document-upload-redesign-card__container'
-                        ));
-                        for (const card of cards) {
-                            const txt = (card.innerText || '').toLowerCase();
+                        const radios = Array.from(el.querySelectorAll('input[type="radio"]'));
+                        for (const r of radios) {
+                            const aria = (r.getAttribute('aria-label') || '').trim();
+                            const parentBtn = r.closest('div[role="button"], label, li') || r.parentElement;
+                            const txt = (aria + ' ' + (parentBtn ? parentBtn.innerText : '')).toLowerCase();
                             if (!txt.includes('.pdf')) continue;
                             if (!tokens.some(t => t && txt.includes(t))) continue;
-                            const btn = card.querySelector('button[aria-label*="Select" i], button[aria-label*="Choose" i], button');
-                            if (btn) {
-                                const btxt = (btn.innerText || btn.getAttribute('aria-label') || '').toLowerCase();
-                                if (btxt.includes('selected') || btn.getAttribute('aria-pressed') === 'true') {
-                                    return true;
+                            if (!r.checked) {
+                                if (parentBtn) {
+                                    try { parentBtn.click(); } catch (_) {}
                                 }
-                                if (btxt.includes('select') || btxt.includes('choose')) {
-                                    btn.click();
-                                    return true;
+                                if (!r.checked) {
+                                    try { r.click(); } catch (_) {}
                                 }
                             }
-                            const radio = card.querySelector('input[type="radio"]');
-                            if (radio) {
-                                radio.click();
-                                return true;
+                            if (r.checked) {
+                                return aria || (parentBtn ? parentBtn.innerText.trim() : 'matched.pdf');
                             }
                         }
-                        return false;
+                        return '';
                     }""",
                         match_tokens,
                     )
+                    or ""
                 )
             except Exception:
-                selected_existing = False
+                selected_label = ""
 
-            if selected_existing:
+            if selected_label:
                 uploaded_cv = True
-                print(f"  [Playwright-LinkedIn] ✅ Selected existing LinkedIn CV matching '{Path(resume_path).name}'", flush=True)
-                time.sleep(1.0)
+                print(f"  [Playwright-LinkedIn] ✅ Selected LinkedIn CV radio: {selected_label}", flush=True)
+                time.sleep(0.8)
             else:
                 try:
                     up_btn = modal.locator("label:has-text('Upload resume'), button:has-text('Upload resume'), span:has-text('Upload resume')").first
