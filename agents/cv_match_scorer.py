@@ -91,6 +91,15 @@ def score_job(
         if re.search(pat, title_l):
             return MatchResult(0, False, f"Unrelated domain in title ({pat})", [])
 
+    # 1b. Strict CV-track isolation (never apply to non-game roles when cv_track='game')
+    cv_track = str(config.get("cv_track") or "").strip().lower()
+    if cv_track == "game":
+        if not GAME_ROLE_PATTERN.search(title_l):
+            return MatchResult(10, False, f"Skipped: non-game title '{title[:50]}' while cv_track='game'", [])
+    elif cv_track == "aiml":
+        if GAME_ROLE_PATTERN.search(title_l) and not AI_ROLE_PATTERN.search(title_l):
+            return MatchResult(10, False, f"Skipped: game title '{title[:50]}' while cv_track='aiml'", [])
+
     # 2. Excessive seniority veto (for entry/fresher profiles)
     seniority_pref = str(config.get("target_seniority") or "entry").lower()
     if seniority_pref in ("intern", "entry", "fresher", "associate", ""):
@@ -162,13 +171,24 @@ AI_ROLE_PATTERN = re.compile(
 
 
 def select_cv_for_job(title: str, jd_text: str, config: Dict[str, Any]) -> str:
-    """Choose GameCV for Game/Unity/Unreal/3D roles and AI/ML CV (if available) for AI/ML/Data roles."""
-    default_cv = str((config or {}).get("resume_path") or "").strip()
+    """Strictly separate GameCV vs AI/ML CV based on cv_track / force_resume_path."""
+    cfg = config or {}
+    forced = str(cfg.get("force_resume_path") or "").strip()
+    if forced and os.path.isfile(forced):
+        return forced
+
+    default_cv = str(cfg.get("resume_path") or "").strip()
     if not default_cv:
         return ""
     base_dir = os.path.dirname(default_cv) if os.path.isfile(default_cv) else ""
     game_cv = os.path.join(base_dir, "Hridayesh_Debsarma_Game_CV.pdf") if base_dir else ""
     aiml_cv = os.path.join(base_dir, "Hridayesh_Debsarma_AIML_CV_backup.pdf") if base_dir else ""
+
+    cv_track = str(cfg.get("cv_track") or "").strip().lower()
+    if cv_track == "game" and game_cv and os.path.isfile(game_cv):
+        return game_cv
+    if cv_track == "aiml" and aiml_cv and os.path.isfile(aiml_cv):
+        return aiml_cv
 
     title_s = title or ""
     if GAME_ROLE_PATTERN.search(title_s) and game_cv and os.path.isfile(game_cv):

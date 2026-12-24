@@ -247,8 +247,8 @@ def run_playwright_naukri(config: Dict[str, Any], applied_urls: Set[str]) -> int
 
             print(f"🚀 [Playwright-Naukri] Logged in! Active page: {page.title()[:70]}", flush=True)
 
-            # Sync latest active CV PDF (e.g. GameCV) to Naukri profile once per run
-            resume_path = str(config.get("resume_path") or "").strip()
+            # Sync latest active CV PDF (respecting force_resume_path / cv_track) to Naukri profile once per run
+            resume_path = str(config.get("force_resume_path") or config.get("resume_path") or "").strip()
             if resume_path and os.path.isfile(resume_path):
                 try:
                     page.goto("https://www.naukri.com/mnjuser/profile", wait_until="domcontentloaded", timeout=25000)
