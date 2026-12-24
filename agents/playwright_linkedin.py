@@ -817,24 +817,34 @@ def run_playwright_linkedin(config: Dict[str, Any], applied_urls: Set[str]) -> i
 
             print(f"🚀 [Playwright-LinkedIn] Logged into LinkedIn! URL: {page.url[:80]}", flush=True)
 
-            search_locations = ["India", "Remote"]
+            # Location rule: Remote anywhere (Worldwide + f_WT=2), plus All-India & top Indian cities for On-site/Hybrid
+            search_location_specs = [
+                ("India", "&geoId=102713980"),
+                ("Worldwide (Remote)", "&geoId=92000000&f_WT=2"),
+                ("Bengaluru, Karnataka, India", ""),
+                ("Hyderabad, Telangana, India", ""),
+                ("Pune, Maharashtra, India", ""),
+                ("Mumbai, Maharashtra, India", ""),
+                ("Gurugram, Haryana, India", ""),
+                ("Chennai, Tamil Nadu, India", ""),
+            ]
             ordered_keywords = list(dict.fromkeys(
-                list(keywords) if keywords else ["Game Developer", "Unity Developer", "Unreal Engine Developer", "Software Engineer"]
+                list(keywords) if keywords else ["Game Developer", "Unity Developer", "Unreal Engine Developer", "Game Development"]
             ))
             search_targets = [
-                (kw, loc, start)
+                (kw, loc_name, extra_params, start)
                 for kw in ordered_keywords[:5]
-                for loc in search_locations
-                for start in (0, 25)
+                for loc_name, extra_params in search_location_specs
+                for start in (0,)
             ]
             seen_job_ids: Set[str] = set()
 
-            for kw, loc_name, start in search_targets:
+            for kw, loc_name, extra_params, start in search_targets:
                 if applied_count >= max_jobs:
                     break
                 kw_q = urllib.parse.quote(str(kw), safe="")
-                loc_q = urllib.parse.quote(loc_name, safe="")
-                search_url = f"https://www.linkedin.com/jobs/search/?keywords={kw_q}&location={loc_q}&f_AL=true&start={start}"
+                loc_param = "" if extra_params and "geoId=" in extra_params else f"&location={urllib.parse.quote(loc_name, safe='')}"
+                search_url = f"https://www.linkedin.com/jobs/search/?keywords={kw_q}{loc_param}{extra_params}&f_AL=true&start={start}"
 
                 print(f"🔍 [Playwright-LinkedIn] Searching '{kw}' in '{loc_name}' ({applied_count}/{max_jobs} applied)", flush=True)
                 try:
