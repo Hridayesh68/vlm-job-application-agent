@@ -26,6 +26,7 @@ from playwright.sync_api import sync_playwright
 import answer_bank
 import applied_csv
 import cv_match_scorer
+import email_verifier
 import llm_router
 from som_vlm_fallback import SOM_INJECT_JS, SOM_CLEANUP_JS, _parse_actions
 
@@ -371,6 +372,10 @@ def run_playwright_naukri(config: Dict[str, Any], applied_urls: Set[str]) -> int
                                 applied_urls.add(job_url)
                                 applied_count += 1
                                 applied_csv.record_applied("naukri", jtitle, jcomp, job_url, "applied")
+                                try:
+                                    email_verifier.verify_application_email("naukri", jtitle, jcomp, config, job_url=job_url, wait_seconds=8)
+                                except Exception:
+                                    pass
                                 try:
                                     from backend.services.apply_decision import report_job
                                     report_job(config, "applied", title=jtitle, company=jcomp, url=job_url)

@@ -26,6 +26,7 @@ from playwright.sync_api import sync_playwright
 import answer_bank
 import applied_csv
 import cv_match_scorer
+import email_verifier
 import llm_router
 from som_vlm_fallback import SOM_INJECT_JS, SOM_CLEANUP_JS, _parse_actions
 
@@ -930,6 +931,10 @@ def run_playwright_linkedin(config: Dict[str, Any], applied_urls: Set[str]) -> i
                             applied_urls.add(canonical_url)
                             applied_count += 1
                             applied_csv.record_applied("linkedin", title, company, canonical_url, "applied")
+                            try:
+                                email_verifier.verify_application_email("linkedin", title, company, config, job_url=canonical_url, wait_seconds=10)
+                            except Exception:
+                                pass
                             try:
                                 from backend.services.apply_decision import report_job
                                 report_job(config, "applied", title=title, company=company, url=canonical_url)
